@@ -12,9 +12,10 @@ import { tripPhase } from '../lib/tripInfo';
 import { todayISO, md, weekday } from '../lib/dates';
 import { categoryOf } from '../lib/parse';
 import { hasCoords } from '../lib/geo';
-import { Sheet, Chip, Field, Empty } from '../components/ui';
+import { Sheet, Chip, Field, Empty, inputCls } from '../components/ui';
 import DaySettingsSheet from '../components/DaySettingsSheet';
 import AddStopsSheet from '../components/AddStopsSheet';
+import AddPlanItemSheet from '../components/AddPlanItemSheet';
 import AddToPlanSheet from '../components/AddToPlanSheet';
 import SaveSheet from '../components/SaveSheet';
 
@@ -83,7 +84,9 @@ function StopCard({ s, i, n, onMove, onMore, onOpen, state, trip }) {
       <div className="flex-1 min-w-0 rounded-2xl border border-border bg-card p-3">
         <div className="flex items-start gap-2">
           <button onClick={onOpen} className="flex-1 min-w-0 text-left">
-            <p className="text-[11px] font-bold text-primary tabular-nums">{s.time} <span className="text-muted-foreground font-semibold">· 待 {fmtMin(s.stay)}</span></p>
+            <p className="text-[11px] font-bold text-primary tabular-nums">
+              <span role="button" onClick={(e) => { e.stopPropagation(); onMore(); }} className="underline decoration-dotted underline-offset-2">{s.time} · 待 {fmtMin(s.stay)} ⏰</span>
+            </p>
             <p className={`font-bold leading-snug truncate ${s.visited ? 'line-through' : ''}`}>{cat.emoji} {s.title}</p>
             <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
               {s.meal && <span className="rounded-full px-2 py-0.5 font-bold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{MEAL_LABEL[s.meal]}</span>}
@@ -112,7 +115,7 @@ function FixedCard({ s, onMore }) {
     <div className="flex gap-3 items-start">
       <span className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-500/20 flex items-center justify-center shrink-0 text-base">{mine ? '📌' : s.kind === 'flight' ? '✈️' : '🚄'}</span>
       <div onClick={onMore} role={mine ? 'button' : undefined} className="flex-1 min-w-0 rounded-2xl border-[1.5px] border-orange-300 bg-orange-50 dark:bg-orange-500/10 p-3">
-        <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 tabular-nums">{s.time}{s.endTime ? ` → ${s.endTime}` : ''} · {mine ? '我的安排（固定时间，点一下可以改）' : '订单（固定）'}</p>
+        <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 tabular-nums">{s.time}{s.endTime ? ` → ${s.endTime}` : ''} · {mine ? '固定时间 · 点一下可以改' : '订单（固定）'}</p>
         <p className="font-bold leading-snug">{s.title}</p>
         {s.seats && <p className="text-[11px] text-muted-foreground mt-0.5">{s.seats}</p>}
         {s.late && <p className="text-[11px] font-bold text-destructive mt-1">⚠️ 可能赶不上：要提早 {s.ready} 分钟到，前面少排一站</p>}
@@ -136,14 +139,21 @@ function FlightRow({ f, sub }) {
 
 /** Stay length, meal, move to another day, remove. */
 function StopSheet({ stop, onClose, onMoveDay }) {
+  const [custom, setCustom] = useState('');
+  useEffect(() => setCustom(''), [stop?.id]);
   if (!stop) return <Sheet open={false} onClose={onClose} />;
   const ft = fixedTime(stop);
+  const mine = stop.platform === '我的安排';
   return (
-    <Sheet open onClose={onClose} title={stop.title}>
+    <Sheet open onClose={onClose} title="调整这一站">
       <div className="space-y-4 pb-2">
-        <Field label="固定时间" hint="有固定时间的（例如 23:00 倒数），其他地点会排在它前后">
+        {mine ? (
+          <input defaultValue={stop.title} onBlur={(e) => e.target.value.trim() && e.target.value !== stop.title && actions.updateSave(stop.id, { title: e.target.value.trim() })}
+            className={`${inputCls} font-bold`} aria-label="名称" />
+        ) : <p className="font-bold">{stop.title}</p>}
+        <Field label="几点到（门票、预约就设固定时间）" hint={ft ? '固定时间：其他地点会排在它前后' : '不设的话，时间按顺序自动算'}>
           <div className="flex items-center gap-2">
-            <input type="time" value={ft?.time || ''} aria-label="固定时间" className="rounded-xl border border-input bg-card px-3 py-2 text-sm"
+            <input type="time" value={ft?.time || ''} aria-label="固定时间" className={`${inputCls} w-40 tabular-nums`}
               onChange={(e) => actions.updateSave(stop.id, { planTime: encodeFixed(e.target.value, ft?.door) })} />
             {ft && <button onClick={() => actions.updateSave(stop.id, { planTime: '' })} className="text-xs font-semibold text-muted-foreground">不固定</button>}
           </div>
@@ -155,8 +165,12 @@ function StopSheet({ stop, onClose, onMoveDay }) {
           )}
         </Field>
         <Field label="大概待多久">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 items-center">
             {[...new Set([...STAYS, ...(STAYS.includes(stop.stay) ? [] : [stop.stay])])].sort((a, b) => a - b).map((m) => <Chip key={m} active={stop.stay === m} onClick={() => actions.updateSave(stop.id, { planStay: m })}>{fmtMin(m)}</Chip>)}
+            <input value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="自己填"
+              onBlur={() => Number(custom) > 0 && actions.updateSave(stop.id, { planStay: Math.min(900, Math.round(Number(custom))) })}
+              className="w-20 rounded-full border border-border bg-card px-3 py-1.5 text-xs" aria-label="分钟" />
+            <span className="text-xs text-muted-foreground">分</span>
           </div>
         </Field>
         <Field label="是不是正餐" hint="正餐会等到用餐时间才去">
@@ -166,7 +180,10 @@ function StopSheet({ stop, onClose, onMoveDay }) {
             ))}
           </div>
         </Field>
-        <button onClick={onMoveDay} className="w-full rounded-xl border border-border py-2.5 text-sm font-semibold">换到别天 / 移出行程</button>
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={onMoveDay} className="rounded-xl border border-border py-2.5 text-sm font-semibold">换到别天</button>
+          <button onClick={() => { actions.removeFromPlan(stop.id); toast('已移出行程'); onClose(); }} className="rounded-xl border border-border py-2.5 text-sm font-semibold text-destructive">移出行程</button>
+        </div>
       </div>
     </Sheet>
   );
@@ -183,6 +200,7 @@ export default function Plan() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
   const [moreId, setMoreId] = useState(null);
   const [moveId, setMoveId] = useState(null);
   const [openId, setOpenId] = useState(null);
@@ -382,7 +400,10 @@ export default function Plan() {
             </Empty>
           )}
 
-          <button onClick={() => setAddOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-border py-3 text-sm font-bold text-primary flex items-center justify-center gap-1.5">
+          <button onClick={() => setOwnOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-primary/50 py-3 text-sm font-bold text-primary flex items-center justify-center gap-1.5">
+            <Plus className="w-4 h-4" /> 自己加一个行程（门票、预约、想做的事）
+          </button>
+          <button onClick={() => setAddOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-border py-3 text-sm font-bold text-muted-foreground flex items-center justify-center gap-1.5">
             <Plus className="w-4 h-4" /> 从攻略库加地点{unplanned.length ? `（待安排 ${unplanned.length}）` : ''}
           </button>
         </div>
@@ -391,6 +412,7 @@ export default function Plan() {
       {day && (
         <>
           <DaySettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} trip={trip} day={day} settings={set} korea={korea} />
+          <AddPlanItemSheet open={ownOpen} onClose={() => setOwnOpen(false)} trip={trip} day={day} dayLabel={md(day)} korea={korea} />
           <AddStopsSheet open={addOpen} onClose={() => setAddOpen(false)} trip={trip} day={day} from={set.start} />
         </>
       )}
