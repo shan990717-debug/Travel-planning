@@ -129,3 +129,36 @@ export function coveredByBooking(tip, bookings) {
   const kind = /KTX|SRT|高铁|火车|车票|ITX|Korail/i.test(t) ? 'train' : /机票|航班|飞机/.test(t) ? 'flight' : /酒店|住宿|民宿|订房/.test(t) ? 'hotel' : '';
   return kind ? bookings.find((b) => b.kind === kind) || null : null;
 }
+
+/**
+ * 出行基本资料: what's booked and what's still missing — the flight out, the
+ * flight home, a hotel for every night, transport between cities.
+ */
+export function essentials(state, trip) {
+  const list = myBookings(state, trip);
+  const flights = list.filter((b) => b.kind === 'flight' && b.startDate);
+  const first = trip.startDate;
+  const last = trip.endDate;
+  const landing = first ? flights.filter((f) => (f.endDate || f.startDate) <= first) : flights.slice(0, 1);
+  const outbound = landing.at(-1) || (first ? null : flights[0]) || null;
+  const leaving = last ? flights.filter((f) => f.startDate >= last && f !== outbound) : [];
+  const inbound = leaving[0] || null;
+  const hotels = list.filter((b) => b.kind === 'hotel').sort((a, b) => (a.startDate || '9').localeCompare(b.startDate || '9'));
+  const nights = [];
+  if (first && last) for (let d = first; d < last; d = shiftDate(d, 1)) nights.push(d);
+  const covered = nights.map((n) => hotels.some((h) => h.startDate && h.startDate <= n && (h.endDate || shiftDate(h.startDate, 1)) > n));
+  // Missing nights as ranges, e.g. [['2027-01-05', '2027-01-08']] = no bed for the nights of 1/5, 1/6, 1/7.
+  const gaps = [];
+  nights.forEach((n, i) => {
+    if (covered[i]) return;
+    const g = gaps.at(-1);
+    if (g && g[1] === n) g[1] = shiftDate(n, 1); else gaps.push([n, shiftDate(n, 1)]);
+  });
+  const moves = list.filter((b) => (b.kind === 'train' || b.kind === 'flight') && b !== outbound && b !== inbound && !landing.includes(b) && !leaving.includes(b));
+  const others = list.filter((b) => b.kind === 'other');
+  const multiCity = trip.regions.length > 1;
+  const slots = [!!outbound, !!inbound, nights.length ? !gaps.length : hotels.length > 0, ...(multiCity ? [moves.length > 0] : [])];
+  return { outbound, inbound, hotels, nights, covered, gaps, moves, others, multiCity, done: slots.filter(Boolean).length, total: slots.length };
+}
+
+export const gapLabel = ([a, b]) => `${md(a)}–${md(b)}`;

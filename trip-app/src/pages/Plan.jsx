@@ -16,6 +16,7 @@ import { Sheet, Chip, Field, Empty, inputCls } from '../components/ui';
 import DaySettingsSheet from '../components/DaySettingsSheet';
 import AddStopsSheet from '../components/AddStopsSheet';
 import AddPlanItemSheet from '../components/AddPlanItemSheet';
+import { BookingDetail } from '../components/TripEssentials';
 import AddToPlanSheet from '../components/AddToPlanSheet';
 import SaveSheet from '../components/SaveSheet';
 
@@ -201,6 +202,7 @@ export default function Plan() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [ownOpen, setOwnOpen] = useState(false);
+  const [bookingView, setBookingView] = useState(null);
   const [moreId, setMoreId] = useState(null);
   const [moveId, setMoveId] = useState(null);
   const [openId, setOpenId] = useState(null);
@@ -323,6 +325,21 @@ export default function Plan() {
         </div>
       ) : (
         <div className="px-4 space-y-3">
+          {/* Tonight's hotel, from 订单 */}
+          {(set.bookings.sleepAt || set.bookings.wokeUpAt) && (() => {
+            const { wokeUpAt: a, sleepAt: b } = set.bookings;
+            const move = a && b && a.id !== b.id;
+            const h = b || a;
+            const n = (h.attachments || []).length;
+            return (
+              <button onClick={() => setBookingView(h.id)} className="w-full text-left rounded-2xl border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 px-3 py-2.5">
+                <p className="text-[11px] font-bold text-violet-700 dark:text-violet-300">🏨 来自订单</p>
+                <p className="text-sm font-extrabold leading-snug">{move ? `退房 ${a.title} → 入住 ${b.title}` : b ? `今晚住：${b.title}` : `今天退房：${a.title}`}</p>
+                <p className="text-[11px] text-violet-700/80 dark:text-violet-300/80 font-semibold mt-0.5">{n ? `📎 看订房 QR / 订单（${n}）` : '看订单 ›'}</p>
+              </button>
+            );
+          })()}
+
           {/* Day settings */}
           <button onClick={() => setSettingsOpen(true)} className="w-full rounded-2xl border border-border bg-card p-3 flex items-center gap-3 text-left">
             <Settings2 className="w-4 h-4 text-muted-foreground shrink-0" />
@@ -370,7 +387,7 @@ export default function Plan() {
                 return (
                   <React.Fragment key={s.id}>
                     <Leg leg={tl.legs[i]} from={pointOf(tl.legs[i].from)} to={s} />
-                    {s.fixed ? <FixedCard s={s} onMore={s.kind === 'event' ? () => setMoreId(s.id) : undefined} /> : (
+                    {s.fixed ? <FixedCard s={s} onMore={s.kind === 'event' ? () => setMoreId(s.id) : s.bookingId ? () => setBookingView(s.bookingId) : undefined} /> : (
                       <StopCard s={s} i={j} n={userStops.length} state={state} trip={trip}
                         onMove={(dir) => move(j, dir)} onMore={() => setMoreId(s.id)} onOpen={() => setOpenId(s.id)} />
                     )}
@@ -417,6 +434,8 @@ export default function Plan() {
         </>
       )}
       <TripPlanSheet open={tripPlanOpen} onClose={() => setTripPlanOpen(false)} trip={trip} />
+      <BookingDetail booking={bookingView ? state.bookings.find((b) => b.id === bookingView) : null} trip={trip} onClose={() => setBookingView(null)}
+        onEdit={() => { setBookingView(null); toast('到「总览 → 出行基本资料」编辑订单'); }} />
       <StopSheet stop={moreStop} onClose={() => setMoreId(null)} onMoveDay={() => { setMoveId(moreId); setMoreId(null); }} />
       <AddToPlanSheet save={moveSave} trip={trip} onClose={() => setMoveId(null)} />
       <SaveSheet save={openSave} onClose={() => setOpenId(null)} trip={trip} />

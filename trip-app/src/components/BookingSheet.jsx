@@ -1,78 +1,127 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Loader2, Sparkles, Trash2, X, MapPin, Plus } from 'lucide-react';
+import Attachments from './Attachments';
+import { uploadImage } from '../lib/files';
 import { toast } from 'sonner';
 import { actions } from '../lib/store';
-import { readBookings } from '../lib/ai';
+import { readBookings, searchPoints } from '../lib/ai';
 import { KINDS, kindOf } from '../lib/bookings';
 import { hasCoords } from '../lib/geo';
-import { Sheet, Field, Chip, PrimaryButton, inputCls } from './ui';
+import { Sheet, Chip, PrimaryButton, inputCls } from './ui';
 import AnchorSheet from './AnchorSheet';
 
-const EMPTY = { kind: 'flight', title: '', number: '', ref: '', startDate: '', startTime: '', endDate: '', endTime: '', from: null, to: null, place: null, seats: '', note: '', forAll: true };
-const small = `${inputCls} py-2 text-[13px]`;
+const EMPTY = { kind: 'flight', title: '', number: '', ref: '', startDate: '', startTime: '', endDate: '', endTime: '', from: null, to: null, place: null, seats: '', note: '', forAll: true, attachments: [] };
 
-/** One booking's fields; what's shown depends on the kind. */
-function BookingForm({ b, onChange, onRemove, korea }) {
+/** A row in a grouped settings-style list: label on the left, field on the right. */
+const Row = ({ label, children }) => (
+  <div className="flex items-center gap-3 px-3 py-2 min-h-[44px]">
+    <span className="text-[13px] text-muted-foreground font-semibold shrink-0 w-16">{label}</span>
+    <div className="flex-1 min-w-0 flex justify-end">{children}</div>
+  </div>
+);
+const Group = ({ title, children }) => (
+  <div className="space-y-1">
+    {title && <p className="text-[11px] font-bold text-muted-foreground px-1">{title}</p>}
+    <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">{children}</div>
+  </div>
+);
+const field = 'w-full min-w-0 bg-transparent text-right text-[15px] font-semibold outline-none placeholder:text-muted-foreground/50 placeholder:font-normal';
+const pill = 'min-w-0 max-w-full rounded-lg bg-muted px-2.5 py-1.5 text-[15px] font-semibold outline-none tabular-nums';
+
+/** One booking's fields, grouped like a settings list; what's shown depends on the kind. */
+function BookingForm({ b, onChange, onRemove, korea, tripId }) {
   const [picking, setPicking] = useState(null); // 'from' | 'to' | 'place'
+  const [addr, setAddr] = useState(b.place?.address || '');
+  const [finding, setFinding] = useState(false);
+  const [found, setFound] = useState('');
   const set = (p) => onChange({ ...b, ...p });
   const k = b.kind;
   const move = k === 'flight' || k === 'train';
-  const pointInput = (key, label) => (
-    <div className="flex gap-1.5">
-      <input value={b[key]?.name || ''} onChange={(e) => set({ [key]: { ...(b[key] || {}), name: e.target.value } })} className={small} placeholder={label} aria-label={label} />
-      <button onClick={() => setPicking(key)} aria-label={`${label}位置`} className={`shrink-0 w-10 rounded-xl border flex items-center justify-center ${hasCoords(b[key]) ? 'border-primary text-primary' : 'border-border text-muted-foreground'}`}>
-        <MapPin className="w-4 h-4" />
-      </button>
-    </div>
+  const findAddress = async () => {
+    const q = addr.trim();
+    if (!q) return;
+    setFinding(true); setFound('');
+    try {
+      const [hit] = await searchPoints(q, korea);
+      if (hit) { set({ place: { name: b.title || hit.name, address: hit.address || q, lat: hit.lat, lng: hit.lng } }); setFound(hit.address || hit.name); }
+      else setFound('none');
+    } catch (e) { toast.error(e.message); }
+    setFinding(false);
+  };
+  const point = (key, label) => (
+    <Row label={label}>
+      <div className="flex items-center gap-1.5 w-full min-w-0">
+        <input value={b[key]?.name || ''} onChange={(e) => set({ [key]: { ...(b[key] || {}), name: e.target.value } })} className={field} placeholder={key === 'from' ? '例：首尔站' : '例：釜山站'} aria-label={label} />
+        <button onClick={() => setPicking(key)} aria-label={`${label}位置`} className={`shrink-0 w-8 h-8 rounded-lg flex items-center justify-center ${hasCoords(b[key]) ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}><MapPin className="w-4 h-4" /></button>
+      </div>
+    </Row>
   );
-  const dt = (dk, tk, label) => (
-    <div className="grid grid-cols-[1fr_auto] gap-1.5">
-      <input type="date" value={b[dk] || ''} onChange={(e) => set({ [dk]: e.target.value })} className={small} aria-label={`${label}日期`} />
-      <input type="time" value={b[tk] || ''} onChange={(e) => set({ [tk]: e.target.value })} className={`${small} w-28`} aria-label={`${label}时间`} />
-    </div>
+  const when = (title, dk, tk) => (
+    <Group title={title}>
+      <Row label="日期"><input type="date" value={b[dk] || ''} onChange={(e) => set({ [dk]: e.target.value })} className={pill} aria-label={`${title}日期`} /></Row>
+      <Row label="时间"><input type="time" value={b[tk] || ''} onChange={(e) => set({ [tk]: e.target.value })} className={pill} aria-label={`${title}时间`} /></Row>
+    </Group>
   );
   return (
-    <div className="rounded-2xl border border-border bg-card p-3 space-y-2.5">
-      <div className="flex gap-1.5 items-center">
+    <div className="space-y-3 rounded-3xl bg-muted/40 p-2.5">
+      <div className="flex gap-1.5 items-center flex-wrap">
         {Object.entries(KINDS).map(([id, x]) => <Chip key={id} active={k === id} onClick={() => set({ kind: id })}>{x.emoji} {x.label}</Chip>)}
         {onRemove && <button onClick={onRemove} aria-label="不要这笔" className="ml-auto p-1.5 text-muted-foreground"><X className="w-4 h-4" /></button>}
       </div>
       {move ? (
         <>
-          <input value={b.number} onChange={(e) => set({ number: e.target.value })} className={small} placeholder={k === 'flight' ? '航班号，例：KE 672' : '车次，例：KTX 105'} aria-label="班次" />
-          <div className="grid grid-cols-2 gap-1.5">{pointInput('from', '出发地')}{pointInput('to', '目的地')}</div>
-          <Field label="出发">{dt('startDate', 'startTime', '出发')}</Field>
-          <Field label="抵达">{dt('endDate', 'endTime', '抵达')}</Field>
-          <input value={b.seats} onChange={(e) => set({ seats: e.target.value })} className={small} placeholder={k === 'flight' ? '座位（可不填）' : '车厢座位，例：4 号车厢 12A'} aria-label="座位" />
+          <Group>
+            <Row label={k === 'flight' ? '航班' : '车次'}><input value={b.number} onChange={(e) => set({ number: e.target.value })} className={field} placeholder={k === 'flight' ? 'KE 672' : 'KTX 105'} aria-label="班次" /></Row>
+            {point('from', '出发地')}
+            {point('to', '目的地')}
+          </Group>
+          {when('出发', 'startDate', 'startTime')}
+          {when('抵达', 'endDate', 'endTime')}
         </>
       ) : (
         <>
-          <div className="flex gap-1.5">
-            <input value={b.title} onChange={(e) => set({ title: e.target.value, ...(k === 'hotel' ? { place: { ...(b.place || {}), name: e.target.value } } : {}) })}
-              className={`${small} font-semibold`} placeholder={k === 'hotel' ? '酒店名称' : '名称，例：乐天世界门票'} aria-label="名称" />
-            {k === 'hotel' && (
-              <button onClick={() => setPicking('place')} aria-label="酒店位置" className={`shrink-0 w-10 rounded-xl border flex items-center justify-center ${hasCoords(b.place) ? 'border-primary text-primary' : 'border-border text-muted-foreground'}`}>
-                <MapPin className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-          {k === 'hotel' && <p className={`text-[11px] ${hasCoords(b.place) ? 'text-primary' : 'text-amber-600'}`}>{hasCoords(b.place) ? `📍 ${b.place.address || '已找到位置'}` : '还没有位置：按 📍 搜酒店，行程才能从酒店出发'}</p>}
-          <Field label={k === 'hotel' ? '入住' : '日期'}>{dt('startDate', 'startTime', k === 'hotel' ? '入住' : '日期')}</Field>
-          {k === 'hotel' && <Field label="退房">{dt('endDate', 'endTime', '退房')}</Field>}
-          {k === 'hotel' && <input value={b.seats} onChange={(e) => set({ seats: e.target.value })} className={small} placeholder="房型（可不填）" aria-label="房型" />}
+          <Group>
+            <Row label="名称"><input value={b.title} onChange={(e) => set({ title: e.target.value, ...(k === 'hotel' && b.place ? { place: { ...b.place, name: e.target.value } } : {}) })} className={field} placeholder={k === 'hotel' ? '酒店名称' : '例：乐天世界门票'} aria-label="名称" /></Row>
+          </Group>
+          {when(k === 'hotel' ? '入住' : '日期', 'startDate', 'startTime')}
+          {k === 'hotel' && when('退房', 'endDate', 'endTime')}
+          {k === 'hotel' && (
+            <Group title="地址（可以直接贴韩文 / 英文地址）">
+              <div className="p-2.5 space-y-2">
+                <div className="flex gap-2">
+                  <input value={addr} onChange={(e) => setAddr(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && findAddress()} className={`${inputCls} py-2`} placeholder="例：서울 중구 퇴계로 123" aria-label="地址" />
+                  <button onClick={findAddress} disabled={finding || !addr.trim()} className="shrink-0 rounded-xl bg-primary text-primary-foreground px-3 text-xs font-bold disabled:opacity-40 flex items-center gap-1">
+                    {finding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MapPin className="w-3.5 h-3.5" />}找位置
+                  </button>
+                </div>
+                {found === 'none' ? <p className="text-[11px] text-amber-600 font-semibold">找不到这个地址：试试只贴「道路名 + 门牌号」，或按 📍 用酒店名称搜</p>
+                  : hasCoords(b.place) ? <p className="text-[11px] text-primary font-semibold">✓ 已找到位置：{found || b.place.address || b.place.name}</p>
+                    : <p className="text-[11px] text-muted-foreground">有位置，行程才能从酒店出发、算交通时间</p>}
+                <button onClick={() => setPicking('place')} className="text-[11px] font-semibold text-primary">或按酒店名称搜 ›</button>
+              </div>
+            </Group>
+          )}
         </>
       )}
-      <input value={b.ref} onChange={(e) => set({ ref: e.target.value })} className={small} placeholder="订单号 / 确认号" aria-label="订单号" />
-      <input value={b.note} onChange={(e) => set({ note: e.target.value })} className={small} placeholder="备注：行李、早餐、取消期限…" aria-label="备注" />
-      <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-muted p-1 text-xs font-bold">
-        {[[true, '👥 全员'], [false, '🙋 只有我']].map(([v, label]) => (
-          <button key={label} onClick={() => set({ forAll: v })} className={`rounded-lg py-1.5 ${b.forAll === v ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>{label}</button>
-        ))}
-      </div>
+      <Group>
+        {(move || k === 'hotel') && <Row label={k === 'hotel' ? '房型' : '座位'}><input value={b.seats} onChange={(e) => set({ seats: e.target.value })} className={field} placeholder={k === 'flight' ? '32A 32B' : k === 'train' ? '4 号车厢 12A' : '豪华双人房'} aria-label="座位" /></Row>}
+        <Row label="订单号"><input value={b.ref} onChange={(e) => set({ ref: e.target.value })} className={field} placeholder="确认号 / PNR" aria-label="订单号" /></Row>
+        <Row label="备注"><input value={b.note} onChange={(e) => set({ note: e.target.value })} className={field} placeholder="行李、早餐、取消期限…" aria-label="备注" /></Row>
+        <Row label="谁的">
+          <div className="flex gap-1 rounded-lg bg-muted p-0.5 text-xs font-bold">
+            {[[true, '👥 全员'], [false, '🙋 只有我']].map(([v, label]) => (
+              <button key={label} onClick={() => set({ forAll: v })} className={`rounded-md px-2.5 py-1 ${b.forAll === v ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>{label}</button>
+            ))}
+          </div>
+        </Row>
+      </Group>
+      <Group title="📎 附件（QR 码、截图、链接、确认邮件）">
+        <div className="p-2.5"><Attachments list={b.attachments || []} onChange={(attachments) => set({ attachments })} tripId={tripId} compact /></div>
+      </Group>
       <AnchorSheet open={!!picking} onClose={() => setPicking(null)} korea={korea} title={picking === 'place' ? '酒店在哪里？' : '车站 / 机场在哪里？'} meHint="用现在的位置"
         onPick={(p) => {
           const pt = { name: p.name, address: p.address || '', lat: p.lat, lng: p.lng };
-          if (picking === 'place') set({ place: { ...pt, name: b.title || p.name }, title: b.title || p.name });
+          if (picking === 'place') { set({ place: { ...pt, name: b.title || p.name }, title: b.title || p.name }); setAddr(p.address || ''); setFound(p.address || p.name); }
           else set({ [picking]: { ...(b[picking] || {}), ...pt, name: b[picking]?.name || p.name } });
         }} />
     </div>
@@ -80,7 +129,7 @@ function BookingForm({ b, onChange, onRemove, korea }) {
 }
 
 /** Add bookings (paste / screenshot → AI, or by hand), or edit one. */
-export default function BookingSheet({ open, onClose, trip, booking }) {
+export default function BookingSheet({ open, onClose, trip, booking, kind, preset }) {
   const [text, setText] = useState('');
   const [images, setImages] = useState([]);
   const [drafts, setDrafts] = useState([]);
@@ -90,7 +139,8 @@ export default function BookingSheet({ open, onClose, trip, booking }) {
   useEffect(() => {
     if (!open) return;
     setText(''); setImages([]); setBusy(false);
-    setDrafts(booking ? [{ ...EMPTY, ...booking }] : []);
+    // Opened from an empty slot (回程机票, 酒店…): start with a form of that kind.
+    setDrafts(booking ? [{ ...EMPTY, ...booking }] : kind ? [{ ...EMPTY, kind, ...(preset || {}) }] : []);
   }, [open, booking?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open) return <Sheet open={false} onClose={onClose} />;
 
@@ -99,7 +149,13 @@ export default function BookingSheet({ open, onClose, trip, booking }) {
     try {
       const list = await readBookings({ text, images: images.map((i) => i.file), regions: trip.regions, year: (trip.startDate || '').slice(0, 4) || undefined });
       if (!list.length) toast('没读到订单，可以手动填');
-      setDrafts((d) => [...d, ...list.map((b) => ({ ...EMPTY, ...b }))]);
+      // One booking read: keep what was pasted with it (the email text, the screenshots) as its attachments.
+      let attachments = [];
+      if (list.length === 1) {
+        if (text.trim()) attachments.push({ id: `${Date.now()}`, type: 'email', title: '确认邮件', text: text.trim().slice(0, 8000), addedAt: Date.now() });
+        try { for (const i of images) attachments.push(await uploadImage(trip.id, i.file, '订单截图')); } catch { attachments = attachments.filter((a) => a.type !== 'image'); }
+      }
+      setDrafts((d) => [...d.filter((x) => x.title || x.number || x.place || x.from), ...list.map((b) => ({ ...EMPTY, ...b, attachments }))]);
     } catch (e) { toast.error(e.message || 'AI 暂时连不上'); }
     setBusy(false);
   };
@@ -157,7 +213,7 @@ export default function BookingSheet({ open, onClose, trip, booking }) {
           </>
         )}
         {drafts.map((d, i) => (
-          <BookingForm key={i} b={d} korea={korea}
+          <BookingForm key={i} b={d} korea={korea} tripId={trip.id}
             onChange={(nb) => setDrafts((x) => x.map((y, j) => (j === i ? nb : y)))}
             onRemove={booking ? null : () => setDrafts((x) => x.filter((_, j) => j !== i))} />
         ))}
