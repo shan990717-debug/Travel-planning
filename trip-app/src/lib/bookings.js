@@ -157,8 +157,49 @@ export function essentials(state, trip) {
   const moves = list.filter((b) => (b.kind === 'train' || b.kind === 'flight') && b !== outbound && b !== inbound && !landing.includes(b) && !leaving.includes(b));
   const others = list.filter((b) => b.kind === 'other');
   const multiCity = trip.regions.length > 1;
-  const slots = [!!outbound, !!inbound, nights.length ? !gaps.length : hotels.length > 0, ...(multiCity ? [moves.length > 0] : [])];
-  return { outbound, inbound, hotels, nights, covered, gaps, moves, others, multiCity, done: slots.filter(Boolean).length, total: slots.length };
+  // The route, from the hotels in order: 首尔 hotel → 釜山 hotel → 首尔 hotel = 首尔→釜山, 釜山→首尔.
+  const located = hotels.filter((h) => h.startDate).map((h) => ({ h, city: hotelCity(h, state, trip) }));
+  const legs = [];
+  located.forEach((x, i) => {
+    const prev = located[i - 1];
+    if (!prev || !prev.city || !x.city || prev.city === x.city) return;
+    const date = x.h.startDate;
+    const from = prev.h.endDate && prev.h.endDate < date ? prev.h.endDate : date;
+    const b = moves.find((m) => m.startDate >= from && m.startDate <= date && !legs.some((l) => l.booking === m));
+    legs.push({ key: `${prev.city}>${x.city}@${date}`, date, from: prev.city, to: x.city, booking: b || null });
+  });
+  const routeKnown = located.length > 1 && located.every((x) => x.city);
+  const extraMoves = moves.filter((m) => !legs.some((l) => l.booking === m));
+  const ok = (b) => !!b && b.status !== 'planned';
+  const slots = [ok(outbound), ok(inbound), nights.length ? !gaps.length : hotels.length > 0,
+    ...(routeKnown ? legs.map((l) => ok(l.booking)) : multiCity ? [moves.some(ok)] : [])];
+  const planned = list.filter((b) => b.status === 'planned');
+  return { outbound, inbound, hotels, nights, covered, gaps, moves, extraMoves, legs, routeKnown, planned, others, multiCity, done: slots.filter(Boolean).length, total: slots.length };
 }
 
 export const gapLabel = ([a, b]) => `${md(a)}–${md(b)}`;
+
+const CITY_WORDS = {
+  首尔: /서울|seoul|首尔|首爾|明洞|弘大|东大门|東大門|dongdaemun|myeongdong|hongdae|mapo|jongno|gangnam|江南/i,
+  釜山: /부산|busan|pusan|釜山|海云台|haeundae|seomyeon|西面|광안|gwangan/i,
+  济州岛: /제주|jeju|济州|濟州|西归浦|seogwipo/i,
+  东京: /東京|东京|tokyo|shinjuku|shibuya/i,
+  大阪: /大阪|osaka|namba/i,
+  京都: /京都|kyoto/i,
+};
+
+/** Which of the trip's cities a hotel is in: from its name / address, else the nearest saved place. */
+export function hotelCity(h, state, trip) {
+  const text = `${h.title || ''} ${h.place?.name || ''} ${h.place?.address || ''} ${h.note || ''}`;
+  const named = trip.regions.find((r) => (CITY_WORDS[r] || new RegExp(r.replace(/岛$/, ''))).test(text));
+  if (named) return named;
+  if (h.place?.lat == null) return '';
+  let best = '';
+  let bestD = 40;
+  (state.saves || []).forEach((s) => {
+    if (s.tripId !== trip.id || s.lat == null || !s.region) return;
+    const d = Math.hypot((s.lat - h.place.lat) * 111, (s.lng - h.place.lng) * 88);
+    if (d < bestD) { bestD = d; best = s.region; }
+  });
+  return best;
+}

@@ -127,6 +127,14 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   const body = await readJson(req);
   // Cheap check before any AI: which post does this share link point to?
+  // 购物清单: a link's title and picture, no AI.
+  if (body?.preview) {
+    if (!(await signedIn(req))) return res.status(401).json({ error: '请先登录' });
+    const url = typeof body?.url === 'string' ? body.url.slice(0, 500) : '';
+    const post = url ? await fetchPost(url) : null;
+    const title = (post?.title || (post?.text || '').split('\n')[0] || '').replace(/\s*[-|｜]\s*(小红书|Instagram|TikTok).*$/i, '').trim().slice(0, 80);
+    return res.status(200).json({ ok: !!post?.ok, title, image: post?.images?.[0] || '', platform: post?.platform || '' });
+  }
   if (body?.resolveOnly) {
     if (!(await signedIn(req))) return res.status(401).json({ error: '请先登录' });
     const url = typeof body?.url === 'string' ? body.url.slice(0, 500) : '';

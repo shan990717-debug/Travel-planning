@@ -46,6 +46,7 @@ export function LibraryLayout() {
   const { state, trip } = ctx;
   const places = ofTrip(state.saves, trip).length;
   const tips = ofTrip(state.tips, trip).filter((t) => relevantToTrip(t, trip)).length;
+  const shopping = ofTrip(state.shopItems || [], trip).filter((x) => !x.bought).length + ofTrip(state.wishes || [], trip).filter((x) => !(x.booked && x.chosenId)).length;
   const cls = ({ isActive }) => `flex-1 text-center rounded-xl py-2 text-sm font-extrabold transition ${isActive ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`;
   return (
     <>
@@ -53,6 +54,7 @@ export function LibraryLayout() {
         <NavLink to={`/t/${trip.id}/library`} end className={cls}>📍 地点 {places}</NavLink>
         <NavLink to={`/t/${trip.id}/library/tips`} className={cls}>📝 须知 {tips}</NavLink>
         <NavLink to={`/t/${trip.id}/library/must`} className={cls}>🌟 必去</NavLink>
+        <NavLink to={`/t/${trip.id}/library/shop`} className={cls}>🛍 清单{shopping ? ` ${shopping}` : ''}</NavLink>
       </div>
       <Outlet context={ctx} />
     </>

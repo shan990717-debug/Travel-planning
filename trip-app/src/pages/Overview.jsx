@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { Check, ChevronRight, LocateFixed, Loader2 } from 'lucide-react';
 import { actions, ofTrip, myPassport, sameTip } from '../lib/store';
@@ -9,8 +10,10 @@ import { todayISO, md, weekday } from '../lib/dates';
 import { km, fmtKm, myPosition, hasCoords } from '../lib/geo';
 import SaveSheet from '../components/SaveSheet';
 import BookingSheet from '../components/BookingSheet';
-import TripEssentials, { BookingDetail } from '../components/TripEssentials';
-import { ofTripBookings, coveredByBooking, essentials, gapLabel } from '../lib/bookings';
+import TripEssentials, { BookingDetail, moveDraft } from '../components/TripEssentials';
+import { markWishBooked } from './Wishes';
+import { wishType } from '../lib/wishes';
+import { ofTripBookings, coveredByBooking, essentials, gapLabel, bookingTitle } from '../lib/bookings';
 import { countryOf } from '../lib/autoPlan';
 import { Chip } from '../components/ui';
 import { RouteButtons } from './Plan';
@@ -100,7 +103,7 @@ const OFFSETS = [[null, '不设'], [-30, '出发前 30 天'], [-14, '14 天'], [
  * their own and disappear once booked; the rest are 须知 to-dos, ones added
  * here by hand, and one-tap common ones for the destination.
  */
-function Todos({ state, trip, actionsList, onAddBooking, onAll }) {
+function Todos({ state, trip, actionsList, onAddBooking, onAll, onWish }) {
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
   const [personal, setPersonal] = useState(false);
@@ -110,7 +113,17 @@ function Todos({ state, trip, actionsList, onAddBooking, onAll }) {
     !e.outbound && { key: 'out', title: '订去程机票', kind: 'flight', preset: { endDate: trip.startDate } },
     !e.inbound && { key: 'in', title: '订回程机票', kind: 'flight', preset: { startDate: trip.endDate } },
     ...e.gaps.map((g) => ({ key: g[0], title: `订 ${gapLabel(g)} 的酒店`, kind: 'hotel', preset: { startDate: g[0], endDate: g[1] } })),
-    e.multiCity && !e.moves.length && { key: 'move', title: `订 ${trip.regions.slice(0, 2).join(' → ')} 的交通`, kind: 'train' },
+    ...(e.routeKnown
+      ? e.legs.filter((l) => !l.booking).map((l) => ({ key: l.key, title: `订 ${md(l.date)} ${l.from} → ${l.to} 的交通`, kind: 'train', preset: moveDraft(l) }))
+      : [e.multiCity && !e.moves.length && { key: 'move', title: `订 ${trip.regions.slice(0, 2).join(' → ')} 的交通`, kind: 'train' }]),
+    ...e.planned.map((b) => ({ key: b.id, title: `订 ${bookingTitle(b)}`, planned: b })),
+    // 💆 要做: chosen shop not booked yet, or no shop picked.
+    ...(state.wishes || []).filter((w) => w.tripId === trip.id && !w.booked && (w.forAll || w.ownerId === (state.user?.id || 'local'))).map((w) => {
+      const c = w.candidates.find((x) => x.id === w.chosenId);
+      return c
+        ? { key: w.id, title: `预约 ${c.name}（${md(w.day)}${w.time ? ` ${w.time}` : ''}）`, wish: w, book: true }
+        : { key: w.id, title: `${wishType(w.type).emoji} ${w.title} —— ${w.candidates.length ? `还没选店（${w.candidates.length} 家候选）` : '还没找店'}`, wish: w };
+    }),
   ].filter(Boolean);
   const today = todayISO();
   const undone = actionsList.filter((t) => !isDone(t, state))
@@ -129,9 +142,15 @@ function Todos({ state, trip, actionsList, onAddBooking, onAll }) {
     <Card title="✅ 待办 / 提醒" link={undone.length > 6 ? `全部 ${undone.length}` : '须知'} onLink={onAll}>
       {auto.map((a) => (
         <div key={a.key} className="flex items-center gap-3 py-1.5">
-          <span className="w-5 h-5 rounded-md border-2 border-red-300 shrink-0" />
-          <span className="flex-1 text-sm font-semibold">{a.title}</span>
-          <button onClick={() => onAddBooking(a.kind, a.preset)} className="text-[11px] font-bold text-primary shrink-0">＋ 加订单</button>
+          <span className={`w-5 h-5 rounded-md border-2 shrink-0 ${a.planned || a.book ? 'border-amber-400' : a.wish ? 'border-border' : 'border-red-300'}`} />
+          <span className="flex-1 text-sm font-semibold">{a.title}{a.planned && <span className="ml-1.5 text-[10px] font-bold rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">已记着</span>}</span>
+          {a.wish
+            ? (a.book
+              ? <button onClick={() => { if (markWishBooked(a.wish)) toast.success('已预约，行程里变成固定时间'); else onWish(a.wish.id, true); }} className="text-[11px] font-bold text-amber-600 shrink-0">约好了 ✓</button>
+              : <button onClick={() => onWish(a.wish.id)} className="text-[11px] font-bold text-primary shrink-0">去选 →</button>)
+            : a.planned
+            ? <button onClick={() => actions.updateBooking(a.planned.id, { status: 'booked' })} className="text-[11px] font-bold text-amber-600 shrink-0">订好了 ✓</button>
+            : <button onClick={() => onAddBooking(a.kind, a.preset)} className="text-[11px] font-bold text-primary shrink-0">＋ 加订单</button>}
         </div>
       ))}
       {shown.map((t) => <TaskLine key={t.id} tip={t} trip={trip} state={state} />)}
@@ -285,7 +304,7 @@ export default function Overview() {
       {phase.mode !== 'after' && <TripEssentials state={state} trip={trip} onOpen={setDetailId} onAdd={openNew} />}
 
       {(phase.mode === 'before' || phase.mode === 'nodate') && (
-        <Todos state={state} trip={trip} actionsList={actionsList} onAddBooking={openNew} onAll={() => navigate(`${base}/library/tips`)} />
+        <Todos state={state} trip={trip} actionsList={actionsList} onAddBooking={openNew} onAll={() => navigate(`${base}/library/tips`)} onWish={(id, book) => navigate(`${base}/library/shop?seg=do${book ? `&book=${id}` : ''}`)} />
       )}
 
       {phase.mode !== 'nodate' && (

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Trash2, Sparkles, Loader2, MapPin, Copy, Search, CalendarPlus } from 'lucide-react';
 import { toast } from 'sonner';
-import { actions } from '../lib/store';
+import { useNavigate } from 'react-router-dom';
+import { actions, getState, useTripState } from '../lib/store';
+import { addSaveAsWish, wishType } from '../lib/wishes';
 import { reanalyzeSave } from '../lib/reanalyze';
 import { locatePlace } from '../lib/ai';
 import { CATEGORIES, SUBTYPES } from '../lib/parse';
@@ -23,6 +25,8 @@ export default function SaveSheet({ save, onClose, trip, anchor }) {
   const [busy, setBusy] = useState('');
   const [query, setQuery] = useState('');
   const [planOpen, setPlanOpen] = useState(false);
+  const live = useTripState();
+  const navigate = useNavigate();
   // Reset only when another save opens; refresh after AI/lookup rewrites this one.
   useEffect(() => { setDraft(save); setQuery(''); }, [save?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!busy && save) setDraft(save); }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -58,6 +62,22 @@ export default function SaveSheet({ save, onClose, trip, anchor }) {
   };
 
   const dist = anchor ? km(anchor, draft) : null;
+  const inWish = (live.wishes || []).find((w) => w.tripId === trip.id && w.candidates.some((c) => c.saveId === save.id));
+  const inShop = (live.shopItems || []).find((x) => x.tripId === trip.id && (x.saveId === save.id || (save.url && x.link === save.url)));
+  const goList = (seg) => { close(); navigate(`/t/${trip.id}/library/shop${seg === 'do' ? '?seg=do' : ''}`); };
+  const toWish = () => {
+    if (inWish) { goList('do'); return; }
+    actions.updateSave(save.id, stripPlan(draft));
+    const id = addSaveAsWish(getState(), actions, trip, { ...save, ...draft });
+    const w = getState().wishes.find((x) => x.id === id);
+    if (w) toast.success(w.candidates.length > 1 ? `加进「${w.title}」的候选店（共 ${w.candidates.length} 家）` : `加进清单 → 💆 要做：${w.title}`);
+  };
+  const toShop = () => {
+    if (inShop) { goList('buy'); return; }
+    const shop = draft.category === 'shopping';
+    actions.addShopItem(trip.id, { title: draft.title, link: draft.url || '', place: shop ? draft.title : '', saveId: shop ? save.id : null, note: '' });
+    toast.success(`加进清单 → 🛍 要买：${draft.title}`);
+  };
   const subs = SUBTYPES[draft.category] || [];
 
   return (
@@ -99,6 +119,16 @@ export default function SaveSheet({ save, onClose, trip, anchor }) {
             {save.inPlan ? (save.planDay ? `已排在 ${md(save.planDay)} · 改` : '在待安排 · 选哪天') : '加入行程'}
           </button>
         )}
+
+        {/* 清单: 要做 (a candidate shop to compare / book) or 要买 */}
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={toWish} className={`rounded-xl py-2 text-[13px] font-bold border ${inWish ? 'border-violet-300 bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300' : 'border-border'}`}>
+            {inWish ? `${wishType(inWish.type).emoji} 在要做：${inWish.title}` : '＋ 要做（预约 / 体验）'}
+          </button>
+          <button onClick={toShop} className={`rounded-xl py-2 text-[13px] font-bold border ${inShop ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' : 'border-border'}`}>
+            {inShop ? `🛍 已在要买${inShop.bought ? ' ✓' : ''}` : '＋ 要买'}
+          </button>
+        </div>
 
         {/* Decide whether to go: reviews, map, the original post */}
         <MapLinks place={draft} />
