@@ -11,6 +11,7 @@ import { md } from '../lib/dates';
 import { Chip, Empty } from '../components/ui';
 import SaveSheet from '../components/SaveSheet';
 import AnchorSheet from '../components/AnchorSheet';
+import AreaView from '../components/AreaView';
 
 const SUB_EMOJI = {
   烤肉: '🥩', 火锅: '🍲', 炸鸡: '🍗', 海鲜: '🦀', 韩式家常: '🍚', 面食: '🍜', 日料: '🍣', 西餐: '🍝', 小吃: '🍢', 咖啡甜点: '☕', 酒馆: '🍻',
@@ -64,6 +65,8 @@ export default function Saves() {
   const [anchorOpen, setAnchorOpen] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [tidying, setTidying] = useState(null);
+  const [view, setView] = useState(() => readPref('tripaa_lib_view', 'area')); // area | map | list
+  const chooseView = (v) => { setView(v); writePref('tripaa_lib_view', v); };
 
   const saves = ofTrip(state.saves, trip);
 
@@ -141,6 +144,15 @@ export default function Saves() {
 
   return (
     <div className="pt-3 space-y-3">
+      {/* 按区域 / 地图 / 按种类 */}
+      <div className="flex gap-1 mx-4 rounded-xl bg-muted p-1 text-xs font-extrabold">
+        {[['area', '📍 按区域'], ['map', '🗺 地图'], ['list', '🗂 按种类']].map(([v, label]) => (
+          <button key={v} onClick={() => chooseView(v)} className={`flex-1 rounded-lg py-1.5 ${view === v ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>{label}</button>
+        ))}
+      </div>
+      {view !== 'list' ? (
+        <div className="px-4"><AreaView state={state} trip={trip} view={view} onOpenPlace={setOpenId} onShowMap={() => chooseView('map')} /></div>
+      ) : (<>
       {/* City */}
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar px-4">
         <Chip active={city === 'all'} onClick={() => setCity('all')}>全部 {saves.length}</Chip>
@@ -245,6 +257,7 @@ export default function Saves() {
         </div>
       )}
 
+      </>)}
       <SaveSheet save={openSave} onClose={() => setOpenId(null)} trip={trip} anchor={sort === 'distance' ? anchor : null} />
       <AnchorSheet open={anchorOpen} onClose={() => setAnchorOpen(false)} onPick={chooseAnchor} korea={korea} />
     </div>

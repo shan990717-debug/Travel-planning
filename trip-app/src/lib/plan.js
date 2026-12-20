@@ -127,7 +127,17 @@ export function zonesOf(state, trip, day) {
     Object.assign(cur, { end: z.end, endTime: z.endTime, fixed: z.fixed });
     parts.push(cur);
     // A stop goes before / after an event by its place in the day's order.
-    z.stops.forEach((s) => { parts[mine.filter((e) => (e.planOrder ?? 0) < (s.planOrder ?? 0)).length].stops.push(s); });
+    // Fill the time before each fixed plan first, in the day's order; only what doesn't fit goes after it
+    // (so a 22:00 countdown ends the day instead of pushing everything past midnight).
+    const room = (i) => (i < parts.length - 1 ? (toMin(parts[i].endTime) ?? 1440) - (toMin(parts[i].startTime) ?? 600) : Infinity);
+    let pi = 0;
+    let used = 0;
+    z.stops.forEach((s) => {
+      const need = (s.stay || 60) + 25;
+      while (pi < parts.length - 1 && used + need > room(pi)) { pi += 1; used = 0; }
+      parts[pi].stops.push(s);
+      used += need;
+    });
     out.push(...parts);
   });
   return { set, zones: out };
@@ -145,7 +155,9 @@ export function timelineOf(state, trip, day) {
   const { set, zones } = zonesOf(state, trip, day);
   const stops = zones.flatMap((z) => [...z.stops, ...(z.fixed ? [z.fixed] : [])]);
   const tl = buildTimeline({ start: set.start, end: set.end, startTime: set.startTime, lunch: set.lunch, dinner: set.dinner, stops, lookup: lookupLeg });
-  const late = tl.stops.length > 0 && !!set.endTime && tl.endMin > toMin(set.endTime);
+  // A fixed plan the user chose to end the day late (倒数 22:00) isn't "too late".
+  const lastFixed = [...tl.stops].reverse().find((x) => x.kind === 'event');
+  const late = tl.stops.length > 0 && !!set.endTime && tl.endMin > toMin(set.endTime) && !(lastFixed && lastFixed.time >= set.endTime);
   return { ...tl, settings: set, zones, late };
 }
 
