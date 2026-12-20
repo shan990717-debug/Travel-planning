@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { Check, ChevronRight, LocateFixed, Loader2 } from 'lucide-react';
-import { actions, ofTrip, myPassport, memberName } from '../lib/store';
+import { actions, ofTrip, myPassport, sameTip } from '../lib/store';
 import { relevantToTrip, notForMyPassport, isDone, whenLabel, tipType } from '../lib/tips';
 import { tripFlag, tripCover, tripPhase } from '../lib/tripInfo';
 import { CATEGORIES } from '../lib/parse';
-import { todayISO, md, weekday, shiftDate } from '../lib/dates';
+import { todayISO, md, weekday } from '../lib/dates';
 import { km, fmtKm, myPosition, hasCoords } from '../lib/geo';
 import SaveSheet from '../components/SaveSheet';
 import BookingSheet from '../components/BookingSheet';
-import { ofTripBookings, kindOf, bookingTitle, bookingWhen, nights, coveredByBooking } from '../lib/bookings';
+import TripEssentials, { BookingDetail } from '../components/TripEssentials';
+import { ofTripBookings, coveredByBooking, essentials, gapLabel } from '../lib/bookings';
+import { countryOf } from '../lib/autoPlan';
+import { Chip } from '../components/ui';
 import { RouteButtons } from './Plan';
 import { daysOf, stopsOf, timelineOf, MEAL_LABEL, UNPLANNED } from '../lib/plan';
 
@@ -85,32 +88,79 @@ function Nearby({ state, trip, onOpen }) {
   );
 }
 
-/** 订单: flights, hotels, trains. Everyone sees all of them; personal ones are tagged with whose they are. */
-function Bookings({ state, trip, onOpen, onAdd }) {
-  const list = ofTripBookings(state, trip);
-  const me = state.user?.id || 'local';
+const QUICK = {
+  韩国: ['申请 K-ETA', '买 eSIM / 网卡', '买 T-money 交通卡', '换韩币', '买旅游保险', '下载 Naver Map', '带转换插头'],
+  日本: ['填 Visit Japan Web', '买 eSIM / 网卡', '买 Suica / ICOCA', '换日币', '买旅游保险', '带转换插头'],
+  '': ['买 eSIM / 网卡', '换钱', '买旅游保险', '带转换插头'],
+};
+const OFFSETS = [[null, '不设'], [-30, '出发前 30 天'], [-14, '14 天'], [-7, '7 天'], [-3, '3 天'], [0, '当天']];
+
+/**
+ * 待办 / 提醒: things to do before (or on) the trip. Missing bookings show up on
+ * their own and disappear once booked; the rest are 须知 to-dos, ones added
+ * here by hand, and one-tap common ones for the destination.
+ */
+function Todos({ state, trip, actionsList, onAddBooking, onAll }) {
+  const [adding, setAdding] = useState(false);
+  const [title, setTitle] = useState('');
+  const [personal, setPersonal] = useState(false);
+  const [offset, setOffset] = useState(null);
+  const e = essentials(state, trip);
+  const auto = [
+    !e.outbound && { key: 'out', title: '订去程机票', kind: 'flight', preset: { endDate: trip.startDate } },
+    !e.inbound && { key: 'in', title: '订回程机票', kind: 'flight', preset: { startDate: trip.endDate } },
+    ...e.gaps.map((g) => ({ key: g[0], title: `订 ${gapLabel(g)} 的酒店`, kind: 'hotel', preset: { startDate: g[0], endDate: g[1] } })),
+    e.multiCity && !e.moves.length && { key: 'move', title: `订 ${trip.regions.slice(0, 2).join(' → ')} 的交通`, kind: 'train' },
+  ].filter(Boolean);
+  const today = todayISO();
+  const undone = actionsList.filter((t) => !isDone(t, state))
+    .map((t) => ({ t, d: whenLabel(t, trip, today)?.date || '' }))
+    .sort((a, b) => (a.d || '9').localeCompare(b.d || '9'))
+    .map(({ t }) => t);
+  const shown = undone.slice(0, 6);
+  const country = countryOf(trip.regions[0] || '');
+  const quick = (QUICK[country] || QUICK['']).filter((q) => !state.tips.some((t) => t.tripId === trip.id && sameTip(t.title, q)));
+  const add = (t, p = personal, o = offset) => {
+    actions.addTips(trip.id, [{ title: t, type: 'other', isAction: true, personal: p, offsetDays: o, country }]);
+  };
+  const submit = () => { if (!title.trim()) return; add(title.trim()); setTitle(''); setAdding(false); setOffset(null); setPersonal(false); };
+
   return (
-    <Card title={`🎫 订单${list.length ? ` · ${list.length}` : ''}`}>
-      {state.bookingsMissing && <p className="text-xs text-amber-600 mb-2">🛠️ 请先在 Supabase 跑一次 <b>migrations/005_bookings.sql</b>，订单才能存。</p>}
-      {list.map((b) => {
-        const k = kindOf(b.kind);
-        const who = b.forAll ? '' : b.ownerId === me ? '只有我' : `${memberName(state, trip.id, b.ownerId) || '旅伴'} 的`;
-        return (
-          <button key={b.id} onClick={() => onOpen(b.id)} className="w-full text-left flex items-center gap-3 py-2 border-b border-border last:border-0">
-            <span className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0 ${k.bg}`}>{k.emoji}</span>
-            <span className="flex-1 min-w-0">
-              <span className="block text-sm font-bold leading-snug">{bookingTitle(b)}{who && <span className="ml-1.5 text-[10px] font-bold rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{who}</span>}</span>
-              <span className="block text-[11px] text-primary font-semibold tabular-nums">{bookingWhen(b)}</span>
-              <span className="block text-[11px] text-muted-foreground truncate">
-                {b.kind === 'hotel' ? `${nights(b) ? `${nights(b)} 晚` : ''}${b.place && !b.place.lat ? ' · ⚠️ 没有位置' : ' · 每天自动当出发点'}` : [b.seats, b.ref && `订单 ${b.ref}`].filter(Boolean).join(' · ')}
-              </span>
-            </span>
-          </button>
-        );
-      })}
-      <button onClick={onAdd} className="mt-2 w-full rounded-xl border-[1.5px] border-dashed border-border py-2.5 text-sm font-bold text-primary">
-        ＋ 加订单（贴确认信 / 截图）
-      </button>
+    <Card title="✅ 待办 / 提醒" link={undone.length > 6 ? `全部 ${undone.length}` : '须知'} onLink={onAll}>
+      {auto.map((a) => (
+        <div key={a.key} className="flex items-center gap-3 py-1.5">
+          <span className="w-5 h-5 rounded-md border-2 border-red-300 shrink-0" />
+          <span className="flex-1 text-sm font-semibold">{a.title}</span>
+          <button onClick={() => onAddBooking(a.kind, a.preset)} className="text-[11px] font-bold text-primary shrink-0">＋ 加订单</button>
+        </div>
+      ))}
+      {shown.map((t) => <TaskLine key={t.id} tip={t} trip={trip} state={state} />)}
+      {!auto.length && !shown.length && <p className="text-sm text-muted-foreground">没有待办 🎉 要准备的事可以自己加，或从攻略收集。</p>}
+      {adding ? (
+        <div className="mt-2 rounded-xl border border-border p-2.5 space-y-2">
+          <input value={title} onChange={(ev) => setTitle(ev.target.value)} onKeyDown={(ev) => ev.key === 'Enter' && submit()} autoFocus
+            className="w-full rounded-lg border border-input bg-background px-2.5 py-2 text-sm" placeholder="例：申请 K-ETA、买保险、订餐厅" aria-label="待办" />
+          <div className="flex flex-wrap gap-1.5">{OFFSETS.map(([v, l]) => <Chip key={l} active={offset === v} onClick={() => setOffset(v)} className="py-1 text-[11px]">{l}</Chip>)}</div>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setPersonal(!personal)} className="flex items-center gap-1.5 text-xs">
+              <span className={`w-4 h-4 rounded border-2 flex items-center justify-center ${personal ? 'bg-primary border-primary text-primary-foreground' : 'border-muted-foreground/40'}`}>{personal && <Check className="w-3 h-3" />}</span>每个人各自做
+            </button>
+            <div className="flex-1" />
+            <button onClick={() => setAdding(false)} className="text-xs text-muted-foreground px-2">取消</button>
+            <button onClick={submit} disabled={!title.trim()} className="rounded-lg bg-primary text-primary-foreground px-3 py-1.5 text-xs font-bold disabled:opacity-40">加</button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => setAdding(true)} className="mt-1 text-xs font-bold text-primary">＋ 自己加一条</button>
+      )}
+      {quick.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {quick.slice(0, 6).map((q) => (
+            <button key={q} onClick={() => add(q, /K-ETA|Visit Japan|eSIM|保险/.test(q), /K-ETA|保险/.test(q) ? -14 : /eSIM|Visit Japan/.test(q) ? -3 : null)}
+              className="rounded-full border border-border px-2.5 py-1 text-[11px] font-bold text-muted-foreground">＋ {q}</button>
+          ))}
+        </div>
+      )}
     </Card>
   );
 }
@@ -161,7 +211,10 @@ export default function Overview() {
   const { state, trip, openSettings } = useOutletContext();
   const navigate = useNavigate();
   const [openId, setOpenId] = useState(null);
-  const [bookingId, setBookingId] = useState(null); // 'new' or a booking id
+  const [bookingId, setBookingId] = useState(null); // 'new' or a booking id (editing)
+  const [newKind, setNewKind] = useState(null); // { kind, preset } when adding from an empty slot
+  const [detailId, setDetailId] = useState(null);
+  const openNew = (kind, preset) => { setNewKind(kind ? { kind, preset } : null); setBookingId('new'); };
   const base = `/t/${trip.id}`;
   const phase = tripPhase(trip);
   const today = todayISO();
@@ -170,15 +223,6 @@ export default function Overview() {
   const tips = ofTrip(state.tips, trip).filter((t) => relevantToTrip(t, trip) && !notForMyPassport(t, myPassport()));
   const actionsList = tips.filter((t) => t.isAction);
   const doneCount = actionsList.filter((t) => isDone(t, state)).length;
-
-  // 现在要处理: not done, overdue or due within 2 weeks (or anything undone if there are no dates yet).
-  const now = actionsList
-    .filter((t) => !isDone(t, state))
-    .map((t) => ({ t, when: whenLabel(t, trip, today) }))
-    .filter(({ when }) => !trip.startDate || !when?.date || when.late || when.date <= shiftDate(today, 14))
-    .sort((a, b) => (a.when?.date || '9').localeCompare(b.when?.date || '9'))
-    .slice(0, 5)
-    .map(({ t }) => t);
 
   // During the trip, pre-departure tasks (book KTX a month ahead…) are moot: show knowledge and on-arrival things.
   const onTrip = tips.filter((t) => !t.isAction || (!isDone(t, state) && (t.offsetDays == null || t.offsetDays >= 0)));
@@ -238,13 +282,10 @@ export default function Overview() {
         </>
       )}
 
-      {phase.mode !== 'after' && <Bookings state={state} trip={trip} onOpen={setBookingId} onAdd={() => setBookingId('new')} />}
+      {phase.mode !== 'after' && <TripEssentials state={state} trip={trip} onOpen={setDetailId} onAdd={openNew} />}
 
       {(phase.mode === 'before' || phase.mode === 'nodate') && (
-        <Card title="⏰ 现在要处理" link="全部须知" onLink={() => navigate(`${base}/library/tips`)}>
-          {now.length ? now.map((t) => <TaskLine key={t.id} tip={t} trip={trip} state={state} />)
-            : <p className="text-sm text-muted-foreground">{actionsList.length ? '暂时没有要赶的事 🎉' : '收集交通、入境、订票的攻略，要做的事会整理到这里。'}</p>}
-        </Card>
+        <Todos state={state} trip={trip} actionsList={actionsList} onAddBooking={openNew} onAll={() => navigate(`${base}/library/tips`)} />
       )}
 
       {phase.mode !== 'nodate' && (
@@ -288,7 +329,9 @@ export default function Overview() {
       )}
 
       <SaveSheet save={openSave} onClose={() => setOpenId(null)} trip={trip} />
-      <BookingSheet open={!!bookingId} onClose={() => setBookingId(null)} trip={trip}
+      <BookingDetail booking={detailId ? state.bookings.find((b) => b.id === detailId) : null} trip={trip}
+        onClose={() => setDetailId(null)} onEdit={() => { setBookingId(detailId); setDetailId(null); }} />
+      <BookingSheet open={!!bookingId} onClose={() => setBookingId(null)} trip={trip} kind={bookingId === 'new' ? newKind?.kind : null} preset={newKind?.preset}
         booking={bookingId && bookingId !== 'new' ? state.bookings.find((b) => b.id === bookingId) : null} />
     </div>
   );

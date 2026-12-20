@@ -148,12 +148,14 @@ const toBooking = (r) => ({
   startDate: r.start_date || '', startTime: r.start_time || '', endDate: r.end_date || '', endTime: r.end_time || '',
   from: r.from_place || null, to: r.to_place || null, place: r.place || null, seats: r.seats || '', note: r.note || '',
   forAll: r.for_all !== false, ownerId: r.owner_id, addedBy: r.added_by, createdAt: Date.parse(r.created_at) || 0,
+  attachments: Array.isArray(r.attachments) ? r.attachments : [],
 });
 const fromBooking = (b) => ({
   id: b.id, trip_id: b.tripId, kind: b.kind || 'other', title: b.title || '', number: b.number || '', ref: b.ref || '',
   start_date: dateOrNull(b.startDate), start_time: b.startTime || '', end_date: dateOrNull(b.endDate), end_time: b.endTime || '',
   from_place: b.from || null, to_place: b.to || null, place: b.place || null, seats: b.seats || '', note: b.note || '',
   for_all: b.forAll !== false, ...(b.ownerId ? { owner_id: b.ownerId } : {}),
+  attachments: (b.attachments || []).map(({ url, ...a }) => (a.path ? a : { ...a, url })), // signed URLs aren't stored
 });
 // 必去推荐: one row per (trip, city), keyed by that pair like plan_days.
 const toMust = (r) => ({ id: `${r.trip_id}|${r.city}`, tripId: r.trip_id, city: r.city, data: r.data || {} });
@@ -203,7 +205,7 @@ function queueRemoteWrite(prev, next) {
       console.error(e);
       // PGRST204 = column missing: the new SQL migration hasn't been run yet.
       toast.error(e?.code === 'PGRST204' || /column/i.test(e?.message || '')
-        ? '资料库还没更新：请在 Supabase 的 SQL Editor 跑一次最新的 migrations（005_bookings.sql）'
+        ? '资料库还没更新：请在 Supabase 的 SQL Editor 跑一次最新的 migrations（006_attachments.sql）'
         : '没有存到云端，已重新同步', { duration: 10000 });
       await loadShared();
     }
@@ -437,7 +439,7 @@ export const actions = {
     set((s) => ({
       bookings: [...s.bookings, ...drafts.map((d, i) => ({
         kind: 'other', title: '', number: '', ref: '', startDate: '', startTime: '', endDate: '', endTime: '', from: null, to: null,
-        place: null, seats: '', note: '', forAll: true, ...d, id: uid(), tripId, ownerId: d.ownerId || me, addedBy: me, createdAt: Date.now() + i,
+        place: null, seats: '', note: '', forAll: true, attachments: [], ...d, id: uid(), tripId, ownerId: d.ownerId || me, addedBy: me, createdAt: Date.now() + i,
       }))],
     }));
   },

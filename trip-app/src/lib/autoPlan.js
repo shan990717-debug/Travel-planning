@@ -2,6 +2,7 @@ import { actions, getState, ofTrip, norm } from './store';
 import { planDayAI, planTripAI, fetchMustList, readReference } from './ai';
 import { daysOf, dayTitle, stopsOf, timelineOf, daySettings, encodeFixed, fixedTime } from './plan';
 import { toMin } from '../../server/schedule.js';
+import { areasOf } from './areas';
 import { km, hasCoords } from './geo';
 
 /*
@@ -86,7 +87,10 @@ export function buildTripInput(trip, { mode, pace, prefs, days: picked = [], ref
     };
   }).filter(Boolean);
   const usable = dedupe(saves.filter((s) => !(s.inPlan && locked.has(s.planDay)) && !(s.inPlan && fixedTime(s))));
-  const places = usable.map((s) => ({ id: s.id, title: s.title, city: s.region, area: s.area, kind: kind(s, CAT[s.category]), note: s.note }));
+  // The area each place is in (grouped by real distance) helps the AI keep a day to one or two neighbourhoods.
+  const zones = areasOf(st, trip);
+  const zoneOf = (id) => { const z = zones.find((a) => !a.scattered && a.members.some((m) => m.id === id)); return z ? `区域:${z.name}` : ''; };
+  const places = usable.map((s) => ({ id: s.id, title: s.title, city: s.region, area: zoneOf(s.id) || s.area, kind: kind(s, CAT[s.category]), note: s.note }));
   // 必去推荐 not already in 攻略库, from every list this trip has.
   const have = new Set(saves.flatMap((s) => [norm(s.title), norm(s.nameLocal)]).filter(Boolean));
   const seen = new Set();

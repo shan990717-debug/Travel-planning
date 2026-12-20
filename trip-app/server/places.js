@@ -72,6 +72,11 @@ export async function locate({ name = '', nameLocal = '', query = '', area = '',
     name && region ? `${name} ${region}` : '',
   ].filter(Boolean))];
   const started = Date.now();
+  // Bookings often carry only an address: Kakao's address search finds those.
+  for (const q of queries.filter(looksLikeAddress)) {
+    const [hit] = await kakaoAddress(cleanAddress(q), 1).catch(() => []);
+    if (hit) return { lat: hit.lat, lng: hit.lng, address: hit.address, source: 'kakao', matchedName: hit.name, placeUrl: '' };
+  }
   for (const q of queries) {
     if (Date.now() - started > 12000) break; // give up on this place, keep the request moving
     try {
@@ -85,10 +90,45 @@ export async function locate({ name = '', nameLocal = '', query = '', area = '',
 }
 
 /** Search for a point to measure distance from (e.g. the hotel). Returns up to 5 results. */
+/** Strip what keeps a pasted address from matching: postcode, floor / room, brackets, country. */
+export function cleanAddress(q) {
+  return String(q || '')
+    .replace(/\(\s*\d{5}\s*\)|(^|\s)\d{5}(?=\s|,|$)/g, ' ')
+    .replace(/\(.*?\)|（.*?）/g, ' ')
+    .replace(/(지하\s*)?\d+\s*층|\bB?\d+\s*F\b|\d+\s*호(?![가-힣])|\b(floor|fl\.?|room|unit)\s*\d+\b|\d+(st|nd|rd|th)\s*floor/gi, ' ')
+    .replace(/,?\s*(republic of\s+)?(south\s+)?korea\b|대한민국|韩国|韓國/gi, ' ')
+    .replace(/[,，]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+export const looksLikeAddress = (q) => /[가-힣]+(로|길|대로)\s*\d|[가-힣]+(시|구|군|동|읍|면)\s|\d+-\d+|-(ro|gil|daero)\b|\b(street|st\.|road|rd\.)\b/i.test(q || '');
+
+/** Kakao's address search (road or lot number) — the keyword search is for place names. */
+async function kakaoAddress(query, size = 5) {
+  const key = process.env.KAKAO_REST_API_KEY;
+  if (!key || !query) return [];
+  const r = await fetch(`${KAKAO}/v2/local/search/address.json?size=${size}&query=${encodeURIComponent(query)}`, { headers: { Authorization: `KakaoAK ${key}` }, ...timed(6000) });
+  if (!r.ok) return [];
+  return ((await r.json()).documents || []).map((d) => ({
+    name: d.road_address?.building_name || d.address_name, address: d.road_address?.address_name || d.address_name,
+    lat: Number(d.y), lng: Number(d.x),
+  }));
+}
+
 export async function searchPoints(query, korea) {
   const out = [];
   try {
     const key = process.env.KAKAO_REST_API_KEY;
+    // A pasted address: clean it and try Kakao's address search first.
+    if (looksLikeAddress(query)) {
+      const clean = cleanAddress(query);
+      if (key && /[가-힣]/.test(clean)) out.push(...(await kakaoAddress(clean).catch(() => [])));
+      if (!out.length) {
+        const r = await fetch(`${OSM}/search?format=jsonv2&limit=5&accept-language=zh-CN,en&q=${encodeURIComponent(clean)}`, { headers: { 'User-Agent': 'tripaa/0.1 (personal trip guide app)' }, ...timed(6000) }).catch(() => null);
+        if (r?.ok) for (const d of await r.json()) out.push({ name: d.name || d.display_name.split(',')[0], address: d.display_name, lat: Number(d.lat), lng: Number(d.lon) });
+      }
+      if (out.length) return out;
+    }
     if (korea && key) {
       const r = await fetch(`${KAKAO}/v2/local/search/keyword.json?size=5&query=${encodeURIComponent(query)}`, { headers: { Authorization: `KakaoAK ${key}` }, ...timed(6000) });
       if (r.ok) for (const d of (await r.json()).documents || []) out.push({ name: d.place_name, address: d.road_address_name || d.address_name, lat: Number(d.y), lng: Number(d.x) });

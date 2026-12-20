@@ -98,3 +98,7 @@
 @media (max-width: 768px) {
   input, textarea, select { font-size: 16px !important; }
 }
+
+/* 地图: area names on the circles */
+.leaflet-tooltip.tripaa-area-label { font-weight: 800; font-size: 11px; padding: 1px 6px; border-radius: 8px; border: none; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.leaflet-tooltip.tripaa-area-label::before { display: none; }
