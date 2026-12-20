@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { Check, Plus, Loader2, Link2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { actions, ofTrip, memberName } from '../lib/store';
@@ -7,6 +7,7 @@ import { linkPreview } from '../lib/ai';
 import { imageUrl } from '../lib/files';
 import { Sheet, Chip, Empty, PrimaryButton, inputCls } from '../components/ui';
 import Attachments from '../components/Attachments';
+import Wishes from './Wishes';
 
 /*
  * 购物清单: things to buy, shared with the group — typed by hand, from a
@@ -101,8 +102,27 @@ function ShopItemSheet({ open, item, onClose, trip, state }) {
   );
 }
 
+/** 清单: 🛍 要买 / 💆 要做. */
 export default function Shopping() {
   const { state, trip } = useOutletContext();
+  const [params, setParams] = useSearchParams();
+  const seg = params.get('seg') === 'do' ? 'do' : 'buy';
+  const me = state.user?.id || 'local';
+  const buyN = ofTrip(state.shopItems || [], trip).filter((x) => (x.forAll || x.ownerId === me) && !x.bought).length;
+  const doN = ofTrip(state.wishes || [], trip).filter((x) => (x.forAll || x.ownerId === me) && !(x.booked && x.chosenId)).length;
+  return (
+    <div className="pt-3 px-4 space-y-3 pb-4">
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 text-sm font-extrabold">
+        {[['buy', `🛍 要买${buyN ? ` ${buyN}` : ''}`], ['do', `💆 要做${doN ? ` ${doN}` : ''}`]].map(([v, l]) => (
+          <button key={v} onClick={() => setParams(v === 'do' ? { seg: 'do' } : {}, { replace: true })} className={`rounded-lg py-1.5 ${seg === v ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>{l}</button>
+        ))}
+      </div>
+      {seg === 'do' ? <Wishes state={state} trip={trip} openBook={params.get('book')} /> : <BuyList state={state} trip={trip} />}
+    </div>
+  );
+}
+
+function BuyList({ state, trip }) {
   const me = state.user?.id || 'local';
   const [filter, setFilter] = useState('todo');
   const [group, setGroup] = useState(true);
@@ -117,7 +137,7 @@ export default function Shopping() {
   }, [shown, group]);
 
   return (
-    <div className="pt-3 px-4 space-y-3 pb-4">
+    <div className="space-y-3">
       {state.shopMissing && <p className="text-xs text-amber-600 rounded-xl bg-amber-50 dark:bg-amber-500/10 p-2.5">🛠️ 请先在 Supabase 跑一次 <b>migrations/007_shopping.sql</b>，清单才能存。</p>}
       <div className="flex items-center gap-1.5">
         {[['todo', `还没买 ${all.filter((x) => !x.bought).length}`], ['done', `已买 ${all.filter((x) => x.bought).length}`], ['all', '全部']].map(([v, l]) => <Chip key={v} active={filter === v} onClick={() => setFilter(v)}>{l}</Chip>)}

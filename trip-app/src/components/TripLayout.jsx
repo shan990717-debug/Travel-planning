@@ -46,7 +46,7 @@ export function LibraryLayout() {
   const { state, trip } = ctx;
   const places = ofTrip(state.saves, trip).length;
   const tips = ofTrip(state.tips, trip).filter((t) => relevantToTrip(t, trip)).length;
-  const shopping = ofTrip(state.shopItems || [], trip).filter((x) => !x.bought).length;
+  const shopping = ofTrip(state.shopItems || [], trip).filter((x) => !x.bought).length + ofTrip(state.wishes || [], trip).filter((x) => !(x.booked && x.chosenId)).length;
   const cls = ({ isActive }) => `flex-1 text-center rounded-xl py-2 text-sm font-extrabold transition ${isActive ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`;
   return (
     <>

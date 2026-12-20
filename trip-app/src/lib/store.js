@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { seedState } from './seed';
 import { supabase, sharedMode } from './supabase';
+import { detectWishType, addSaveAsWish } from './wishes';
 
 /*
  * One in-memory store drives the UI. Two backends:
@@ -30,7 +31,7 @@ import { supabase, sharedMode } from './supabase';
 
 const LOCAL_KEY = 'trip_planner_v2';
 const ACTIVE_KEY = 'trip_active_id';
-const EMPTY = { activeTripId: null, trips: [], members: [], saves: [], tips: [], planDays: [], bookings: [], mustLists: [], shopItems: [] };
+const EMPTY = { activeTripId: null, trips: [], members: [], saves: [], tips: [], planDays: [], bookings: [], mustLists: [], shopItems: [], wishes: [] };
 
 export const uid = () =>
   (globalThis.crypto?.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
@@ -61,7 +62,7 @@ function setQuiet(patch) {
   emit();
 }
 
-const pick = ({ activeTripId, trips, saves, tips, planDays, bookings, mustLists, shopItems }) => ({ activeTripId, trips, saves, tips, planDays, bookings, mustLists, shopItems });
+const pick = ({ activeTripId, trips, saves, tips, planDays, bookings, mustLists, shopItems, wishes }) => ({ activeTripId, trips, saves, tips, planDays, bookings, mustLists, shopItems, wishes });
 
 export function useTripState() {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state);
@@ -172,6 +173,18 @@ const fromShop = (x) => ({
   qty: Math.max(1, Number(x.qty) || 1), price: x.price || '', for_whom: x.forWhom || '', for_all: x.forAll !== false,
   bought: !!x.bought, bought_by: x.boughtBy || null,
 });
+const cleanPhotos = (list) => (list || []).map(({ url, ...a }) => (a.path ? a : { ...a, url }));
+const toWish = (r) => ({
+  id: r.id, tripId: r.trip_id, title: r.title || '', type: r.type || 'other', note: r.note || '', days: Array.isArray(r.days) ? r.days : [],
+  region: r.region || '', forWhom: r.for_whom || '', candidates: Array.isArray(r.candidates) ? r.candidates : [], chosenId: r.chosen_id || null,
+  saveId: r.save_id || null, day: r.day || '', time: r.time || '', stay: r.stay || null, booked: !!r.booked, ref: r.ref || '',
+  forAll: r.for_all !== false, ownerId: r.owner_id, addedBy: r.added_by, createdAt: Date.parse(r.created_at) || 0,
+});
+const fromWish = (w) => ({
+  id: w.id, trip_id: w.tripId, title: w.title || '', type: w.type || 'other', note: w.note || '', days: w.days || [], region: w.region || '',
+  for_whom: w.forWhom || '', candidates: (w.candidates || []).map((c) => ({ ...c, photos: cleanPhotos(c.photos) })), chosen_id: w.chosenId || null,
+  save_id: w.saveId || null, day: w.day || '', time: w.time || '', stay: w.stay || null, booked: !!w.booked, ref: w.ref || '', for_all: w.forAll !== false,
+});
 const toMember = (r) => ({ tripId: r.trip_id, userId: r.user_id, displayName: r.display_name });
 
 const TABLES = [
@@ -183,6 +196,7 @@ const TABLES = [
   { key: 'bookings', table: 'bookings', from: fromBooking },
   { key: 'mustLists', table: 'must_lists', from: fromMust, onConflict: 'trip_id,city', noDelete: true },
   { key: 'shopItems', table: 'shop_items', from: fromShop },
+  { key: 'wishes', table: 'wishes', from: fromWish },
 ];
 
 /* ---------- shared backend: writes ---------- */
@@ -199,7 +213,7 @@ function diff(prev, next, key) {
 }
 
 function queueRemoteWrite(prev, next) {
-  const ops = TABLES.filter((t) => !(t.key === 'planDays' && next.planMissing) && !((t.key === 'bookings' || t.key === 'mustLists') && next.bookingsMissing) && !(t.key === 'shopItems' && next.shopMissing)).map((t) => ({ ...t, ...diff(prev, next, t.key) }));
+  const ops = TABLES.filter((t) => !(t.key === 'planDays' && next.planMissing) && !((t.key === 'bookings' || t.key === 'mustLists') && next.bookingsMissing) && !(t.key === 'shopItems' && next.shopMissing) && !(t.key === 'wishes' && next.wishMissing)).map((t) => ({ ...t, ...diff(prev, next, t.key) }));
   if (!ops.some((o) => o.upserts.length || o.deletes.length)) return;
   writeChain = writeChain.then(async () => {
     try {
@@ -230,7 +244,7 @@ function queueRemoteWrite(prev, next) {
 let channel = null;
 
 async function loadShared() {
-  const [trips, members, saves, tips, planDays, bookings, musts, shops] = await Promise.all([
+  const [trips, members, saves, tips, planDays, bookings, musts, shops, wishes] = await Promise.all([
     supabase.from('trips').select('*').order('created_at'),
     supabase.from('trip_members').select('*'),
     supabase.from('saves').select('*').order('created_at', { ascending: false }),
@@ -239,6 +253,7 @@ async function loadShared() {
     supabase.from('bookings').select('*').order('start_date'),
     supabase.from('must_lists').select('*'),
     supabase.from('shop_items').select('*').order('created_at'),
+    supabase.from('wishes').select('*').order('created_at'),
   ]);
   // tips table missing = migration 003 not run yet: keep working without 须知.
   const tipsMissing = tips.error && /tips|relation|schema cache/i.test(tips.error.message || '');
@@ -265,6 +280,8 @@ async function loadShared() {
     mustLists: musts.error ? [] : musts.data.map(toMust),
     shopItems: shops.error ? [] : shops.data.map(toShop),
     shopMissing: !!shops.error,
+    wishes: wishes.error ? [] : wishes.data.map(toWish),
+    wishMissing: !!wishes.error,
     activeTripId: tripList.some((t) => t.id === pref) ? pref : tripList[0]?.id || null,
   });
 }
@@ -293,6 +310,7 @@ function subscribe() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, (p) => applyRemote('bookings', toBooking, p))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'must_lists' }, (p) => applyRemote('mustLists', toMust, p))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'shop_items' }, (p) => applyRemote('shopItems', toShop, p))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'wishes' }, (p) => applyRemote('wishes', toWish, p))
     // Membership changes (someone joined / left) are rare: just reload.
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members' }, () => loadShared())
     .subscribe();
@@ -366,6 +384,7 @@ export const actions = {
         bookings: s.bookings.filter((x) => x.tripId !== id),
         mustLists: s.mustLists.filter((x) => x.tripId !== id),
         shopItems: s.shopItems.filter((x) => x.tripId !== id),
+        wishes: s.wishes.filter((x) => x.tripId !== id),
         members: s.members.filter((m) => m.tripId !== id),
         activeTripId: s.activeTripId === id ? trips[0]?.id || null : s.activeTripId,
       };
@@ -394,6 +413,7 @@ export const actions = {
   addSaves(tripId, drafts) {
     const now = Date.now();
     let added = 0;
+    const fresh = [];
     set((s) => {
       const saves = [...s.saves];
       drafts.forEach((d, i) => {
@@ -406,11 +426,15 @@ export const actions = {
           saves[saves.indexOf(dup)] = { ...dup, ...fill, ...avoid };
           return;
         }
-        saves.unshift({ id: uid(), tripId, addedBy: state.user?.id, createdAt: now + i, ...d });
+        const row = { id: uid(), tripId, addedBy: state.user?.id, createdAt: now + i, ...d };
+        saves.unshift(row);
         added += 1;
+        if (row.url && !d.noWish && row.verdict !== 'avoid' && detectWishType(row)) fresh.push(row);
       });
       return { saves };
     });
+    // Collected 美容 / 理发 / 汗蒸… posts also go to 清单 → 💆 要做, as candidate shops.
+    fresh.forEach((row) => addSaveAsWish(state, actions, { id: tripId }, row));
     return added;
   },
 
@@ -490,6 +514,23 @@ export const actions = {
   toggleBought(id) {
     const me = state.user?.id || 'local';
     set((s) => ({ shopItems: s.shopItems.map((x) => (x.id === id ? { ...x, bought: !x.bought, boughtBy: x.bought ? null : me } : x)) }));
+  },
+
+  /* --- 想做的事 / 预约 --- */
+
+  addWish(tripId, w) {
+    const me = state.user?.id;
+    const row = { title: '', type: 'other', note: '', days: [], region: '', forWhom: '', candidates: [], chosenId: null, saveId: null, day: '', time: '', stay: null, booked: false, ref: '', forAll: true, ...w, id: uid(), tripId, ownerId: me, addedBy: me, createdAt: Date.now() };
+    set((s) => ({ wishes: [...s.wishes, row] }));
+    return row.id;
+  },
+
+  updateWish(id, patch) {
+    set((s) => ({ wishes: s.wishes.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
+  },
+
+  deleteWish(id) {
+    set((s) => ({ wishes: s.wishes.filter((x) => x.id !== id) }));
   },
 
   /** Save the AI's 必去推荐 for a city (shared with the group). */
@@ -622,7 +663,7 @@ export const actions = {
   importJSON(text) {
     const data = JSON.parse(text);
     if (!Array.isArray(data.trips)) throw new Error('不是备份文件');
-    set(() => ({ ...EMPTY, activeTripId: data.activeTripId, trips: data.trips, saves: data.saves || [], tips: data.tips || [], planDays: data.planDays || [], bookings: data.bookings || [], mustLists: data.mustLists || [], shopItems: data.shopItems || [] }));
+    set(() => ({ ...EMPTY, activeTripId: data.activeTripId, trips: data.trips, saves: data.saves || [], tips: data.tips || [], planDays: data.planDays || [], bookings: data.bookings || [], mustLists: data.mustLists || [], shopItems: data.shopItems || [], wishes: data.wishes || [] }));
   },
 
   resetDemo() {
