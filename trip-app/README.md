@@ -17,7 +17,7 @@
 ## 设定
 
 ### Supabase
-1. SQL Editor：新装的跑 [`supabase/schema.sql`](supabase/schema.sql)；**已经装过旧版的，依序跑还没跑过的 [`supabase/migrations/`](supabase/migrations/)**（002_places.sql、003_tips.sql、004_plan.sql、005_bookings.sql、006_attachments.sql）。
+1. SQL Editor：新装的跑 [`supabase/schema.sql`](supabase/schema.sql)；**已经装过旧版的，依序跑还没跑过的 [`supabase/migrations/`](supabase/migrations/)**（002_places.sql、003_tips.sql、004_plan.sql、005_bookings.sql、006_attachments.sql、007_shopping.sql）。
 2. Authentication → Sign In / Providers → Email：关掉 **Confirm email**。
 3. Authentication → URL Configuration：Site URL 和 Redirect URLs（`https://你的网址/**`）填 Vercel 网址。
 

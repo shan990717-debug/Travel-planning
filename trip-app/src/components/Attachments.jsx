@@ -16,7 +16,7 @@ const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 function Img({ a, className, onClick }) {
   const [src, setSrc] = useState(a.url && !a.path ? a.url : '');
   useEffect(() => { let on = true; imageUrl(a).then((u) => on && setSrc(u)); return () => { on = false; }; }, [a.path, a.url]); // eslint-disable-line react-hooks/exhaustive-deps
-  return src ? <img src={src} alt={a.title || '附件'} className={className} onClick={onClick} />
+  return src ? <img src={src} alt={a.title || '附件'} referrerPolicy="no-referrer" className={className} onClick={onClick} />
     : <div className={`${className} bg-muted flex items-center justify-center`}><Loader2 className="w-4 h-4 animate-spin text-muted-foreground" /></div>;
 }
 
@@ -37,7 +37,7 @@ function Viewer({ a, onClose }) {
 }
 
 /** Show attachments; with onChange they can be added and removed. */
-export default function Attachments({ list = [], onChange, tripId, compact }) {
+export default function Attachments({ list = [], onChange, tripId, compact, imagesOnly }) {
   const [view, setView] = useState(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(''); // 'link' | 'email'
@@ -114,7 +114,7 @@ export default function Attachments({ list = [], onChange, tripId, compact }) {
           <p className={`text-[12px] text-muted-foreground mt-1 whitespace-pre-wrap break-words ${open === a.id ? '' : 'line-clamp-2'}`}>{a.text}</p>
         </div>
       ))}
-      {edit && !adding && (
+      {edit && !adding && !imagesOnly && (
         <div className="flex gap-2">
           <button onClick={() => setAdding('link')} className="flex-1 rounded-xl border border-dashed border-border py-2 text-xs font-bold text-muted-foreground flex items-center justify-center gap-1"><Link2 className="w-3.5 h-3.5" />贴链接</button>
           <button onClick={() => setAdding('email')} className="flex-1 rounded-xl border border-dashed border-border py-2 text-xs font-bold text-muted-foreground flex items-center justify-center gap-1"><Mail className="w-3.5 h-3.5" />贴邮件</button>

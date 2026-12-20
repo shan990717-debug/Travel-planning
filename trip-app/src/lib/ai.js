@@ -179,3 +179,8 @@ export async function readReference({ text = '', images = [], regions = [] }) {
   const b64 = await Promise.all(images.slice(0, 4).map(toBase64Jpeg));
   return post('/api/tripplan', { readRef: true, text: text.slice(0, 4000), regions, images: b64.map((data) => ({ media_type: 'image/jpeg', data })) }, 90000);
 }
+
+/** Title + picture of a shared link (shop page, 小红书 post…). No AI. */
+export async function linkPreview(url) {
+  try { return await post('/api/extract', { preview: true, url }, 15000); } catch { return { ok: false, title: '', image: '' }; }
+}

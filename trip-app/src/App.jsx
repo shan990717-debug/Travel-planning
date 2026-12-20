@@ -11,6 +11,7 @@ import Overview from './pages/Overview';
 import Saves from './pages/Saves';
 import Tips from './pages/Tips';
 import Must from './pages/Must';
+import Shopping from './pages/Shopping';
 import Report from './pages/Report';
 import Plan from './pages/Plan';
 
@@ -50,6 +51,7 @@ function Gate() {
           <Route index element={<Saves />} />
           <Route path="tips" element={<Tips />} />
           <Route path="must" element={<Must />} />
+          <Route path="shop" element={<Shopping />} />
         </Route>
         <Route path="plan" element={<Plan />} />
         <Route path="report" element={<Report />} />
