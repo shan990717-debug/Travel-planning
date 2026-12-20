@@ -33,3 +33,6 @@ create trigger shop_items_touch before update on public.shop_items for each row 
 do $$ begin
   begin alter publication supabase_realtime add table public.shop_items; exception when duplicate_object then null; when undefined_object then null; end;
 end $$;
+
+-- 订单 can be noted before it's bought: 'planned' (还没订，先记着) or 'booked' (已订好).
+alter table public.bookings add column if not exists status text not null default 'booked';

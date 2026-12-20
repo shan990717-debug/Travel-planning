@@ -1,7 +1,7 @@
 import React from 'react';
 import { Plus } from 'lucide-react';
 import { essentials, kindOf, bookingTitle, bookingWhen, gapLabel } from '../lib/bookings';
-import { memberName } from '../lib/store';
+import { memberName, actions } from '../lib/store';
 import { md } from '../lib/dates';
 import { Sheet } from './ui';
 import Attachments from './Attachments';
@@ -21,8 +21,10 @@ function Slot({ kind, label, b, onOpen, onAdd, sub, state, trip }) {
   }
   const who = b.forAll ? '' : b.ownerId === me ? '只有我' : `${memberName(state, trip.id, b.ownerId) || '旅伴'} 的`;
   const n = (b.attachments || []).length;
+  const planned = b.status === 'planned';
   return (
-    <button onClick={() => onOpen(b.id)} className="w-full flex items-center gap-3 py-2 text-left">
+    <div className={`w-full flex items-center gap-3 py-2 ${planned ? 'rounded-xl border-[1.5px] border-dashed border-amber-300 bg-amber-50/70 dark:bg-amber-500/10 px-2.5 my-0.5' : ''}`}>
+    <button onClick={() => onOpen(b.id)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
       <span className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0 ${k.bg}`}>{k.emoji}</span>
       <span className="flex-1 min-w-0">
         <span className="block text-sm font-bold leading-snug">
@@ -30,12 +32,17 @@ function Slot({ kind, label, b, onOpen, onAdd, sub, state, trip }) {
           {n > 0 && <span className="ml-1.5 text-[10px] font-bold rounded-full px-1.5 py-0.5 bg-muted text-muted-foreground">📎 {n}</span>}
           {who && <span className="ml-1.5 text-[10px] font-bold rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{who}</span>}
         </span>
-        <span className="block text-[11px] text-primary font-semibold tabular-nums">{bookingWhen(b)}</span>
+        <span className={`block text-[11px] font-semibold tabular-nums ${planned ? 'text-amber-700 dark:text-amber-300' : 'text-primary'}`}>{planned ? '📝 还没订 · ' : ''}{bookingWhen(b) || (planned ? '时间未定' : '')}</span>
       </span>
-      <span className="text-primary text-sm font-bold">✓</span>
+      {!planned && <span className="text-primary text-sm font-bold">✓</span>}
     </button>
+    {planned && <button onClick={() => actions.updateBooking(b.id, { status: 'booked' })} className="rounded-full bg-amber-500 text-white text-[11px] font-bold px-2.5 py-1 shrink-0">订好了 ✓</button>}
+    </div>
   );
 }
+
+/** A new train booking prefilled for one leg of the route. */
+export const moveDraft = (l) => ({ startDate: l.date, endDate: l.date, from: { name: `${l.from}站` }, to: { name: `${l.to}站` } });
 
 /**
  * 出行基本资料 (top of 总览): flights out and home, a hotel for every night,
@@ -68,7 +75,16 @@ export default function TripEssentials({ state, trip, onOpen, onAdd }) {
               onAdd={() => onAdd('hotel', e.gaps[0] ? { startDate: e.gaps[0][0], endDate: e.gaps[0][1] } : {})} state={state} trip={trip} />
           )}
         </div>
-        {e.multiCity && (
+        {e.routeKnown ? (
+          <div className="py-1">
+            <p className="text-[11px] font-bold text-muted-foreground pt-1 pl-1">🧭 路线（按酒店顺序）：{[e.legs[0]?.from, ...e.legs.map((l) => l.to)].filter(Boolean).join(' → ') || '同一个城市'}</p>
+            {e.legs.map((l) => (
+              <Slot key={l.key} kind={l.booking?.kind || 'train'} label={`${md(l.date)} ${l.from} → ${l.to}`} b={l.booking} sub="还没有交通 · KTX / 航班 / 巴士"
+                onOpen={onOpen} onAdd={() => onAdd('train', moveDraft(l))} state={state} trip={trip} />
+            ))}
+            {e.extraMoves.map((m) => <Slot key={m.id} kind={m.kind} b={m} onOpen={onOpen} state={state} trip={trip} />)}
+          </div>
+        ) : e.multiCity && (
           <div className="py-1">
             {e.moves.map((m) => <Slot key={m.id} kind={m.kind} b={m} onOpen={onOpen} state={state} trip={trip} />)}
             {!e.moves.length && <Slot kind="train" label={`${trip.regions.slice(0, 2).join(' → ')} 的交通`} sub="KTX / 国内航班 / 巴士" onAdd={() => onAdd('train')} state={state} trip={trip} />}

@@ -104,6 +104,13 @@ function BookingForm({ b, onChange, onRemove, korea, tripId }) {
         </>
       )}
       <Group>
+        <Row label="状态">
+          <div className="flex gap-1 rounded-lg bg-muted p-0.5 text-xs font-bold">
+            {[['booked', '✅ 已订好'], ['planned', '📝 还没订']].map(([v, label]) => (
+              <button key={v} onClick={() => set({ status: v })} className={`rounded-md px-2.5 py-1 ${(b.status || 'booked') === v ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>{label}</button>
+            ))}
+          </div>
+        </Row>
         {(move || k === 'hotel') && <Row label={k === 'hotel' ? '房型' : '座位'}><input value={b.seats} onChange={(e) => set({ seats: e.target.value })} className={field} placeholder={k === 'flight' ? '32A 32B' : k === 'train' ? '4 号车厢 12A' : '豪华双人房'} aria-label="座位" /></Row>}
         <Row label="订单号"><input value={b.ref} onChange={(e) => set({ ref: e.target.value })} className={field} placeholder="确认号 / PNR" aria-label="订单号" /></Row>
         <Row label="备注"><input value={b.note} onChange={(e) => set({ note: e.target.value })} className={field} placeholder="行李、早餐、取消期限…" aria-label="备注" /></Row>

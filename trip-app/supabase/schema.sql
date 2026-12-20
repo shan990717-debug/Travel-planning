@@ -383,3 +383,5 @@ create trigger shop_items_touch before update on public.shop_items for each row 
 do $$ begin
   begin alter publication supabase_realtime add table public.shop_items; exception when duplicate_object then null; when undefined_object then null; end;
 end $$;
+
+alter table public.bookings add column if not exists status text not null default 'booked';

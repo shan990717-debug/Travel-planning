@@ -148,7 +148,7 @@ const toBooking = (r) => ({
   startDate: r.start_date || '', startTime: r.start_time || '', endDate: r.end_date || '', endTime: r.end_time || '',
   from: r.from_place || null, to: r.to_place || null, place: r.place || null, seats: r.seats || '', note: r.note || '',
   forAll: r.for_all !== false, ownerId: r.owner_id, addedBy: r.added_by, createdAt: Date.parse(r.created_at) || 0,
-  attachments: Array.isArray(r.attachments) ? r.attachments : [],
+  attachments: Array.isArray(r.attachments) ? r.attachments : [], status: r.status || 'booked',
 });
 const fromBooking = (b) => ({
   id: b.id, trip_id: b.tripId, kind: b.kind || 'other', title: b.title || '', number: b.number || '', ref: b.ref || '',
@@ -156,6 +156,7 @@ const fromBooking = (b) => ({
   from_place: b.from || null, to_place: b.to || null, place: b.place || null, seats: b.seats || '', note: b.note || '',
   for_all: b.forAll !== false, ...(b.ownerId ? { owner_id: b.ownerId } : {}),
   attachments: (b.attachments || []).map(({ url, ...a }) => (a.path ? a : { ...a, url })), // signed URLs aren't stored
+  status: b.status === 'planned' ? 'planned' : 'booked',
 });
 // 必去推荐: one row per (trip, city), keyed by that pair like plan_days.
 const toMust = (r) => ({ id: `${r.trip_id}|${r.city}`, tripId: r.trip_id, city: r.city, data: r.data || {} });
