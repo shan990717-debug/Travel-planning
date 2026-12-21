@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Loader2, Link2, Trash2, Search } from 'lucide-react';
+import { Plus, Loader2, Link2, Trash2, Search, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { actions, ofTrip, uid, getState } from '../lib/store';
-import { linkPreview } from '../lib/ai';
+import { aiExtract } from '../lib/ai';
+import { splitShare, linkOf, detectPlatform } from '../lib/parse';
 import { imageUrl } from '../lib/files';
 import { tripDates, md, weekday } from '../lib/dates';
 import { encodeFixed, fmtMin } from '../lib/plan';
@@ -31,9 +32,12 @@ function Thumb({ c, emoji }) {
     : <span className="w-11 h-11 rounded-xl bg-muted flex items-center justify-center text-lg shrink-0">{emoji}</span>;
 }
 
+/** Name to show: older rows saved the whole share text as the link and 「链接里的店」 as the name. */
+export const candName = (c) => (/^(链接|截图)里的店$/.test(c.name || '') && splitShare(c.link).title) || c.name;
+
 const candInfo = (c, hotel) => [
   c.price, c.note, hasCoords(c) && hotel ? `离酒店 ${fmtKm(km(hotel, c))}` : '',
-  c.link && '🔗 链接', (c.photos || []).length && `📷 ${c.photos.length}`, c.saveId && '📖 攻略库',
+  (c.photos || []).length && `📷 ${c.photos.length}`, c.saveId && '📖 攻略库',
 ].filter(Boolean).join(' · ');
 
 /** Edit one candidate shop: name, price, note, link (reads title + picture), place, screenshots. */
@@ -41,23 +45,41 @@ function CandSheet({ open, cand, onClose, onSave, onDelete, trip, focus }) {
   const [c, setC] = useState(cand || {});
   const [busy, setBusy] = useState(false);
   const [finding, setFinding] = useState(false);
-  useEffect(() => { if (open) setC(cand || {}); }, [open, cand?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [raw, setRaw] = useState(''); // the pasted share text, for the AI read
+  useEffect(() => { if (open) setRaw(''); if (open) setC(cand ? { ...cand, name: candName(cand) || '', link: linkOf(cand.link) || cand.link || '' } : {}); }, [open, cand?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open) return <Sheet open={false} onClose={onClose} />;
   const set = (p) => setC((x) => ({ ...x, ...p }));
-  const readLink = async () => {
-    const url = (c.link || '').trim();
-    if (!/^https?:\/\//i.test(url)) return;
+  // Pasting a whole 小红书 share text: keep just the link, its words become the name.
+  // Pasting a whole 小红书 share text: keep just the link (its words are a first guess at the name), then read it like 收集 does.
+  const pasteLink = (text) => {
+    const { url, title } = splitShare(text);
+    if (url && text.trim() !== url) { set({ link: url, name: c.name || title }); setRaw(text); }
+    else set({ link: text });
+    if (url && url !== linkOf(c.link)) readLink(url, text);
+  };
+  const readLink = async (u, text) => {
+    const url = u || linkOf(c.link);
+    if (!url) { if ((c.link || '').trim()) toast('这段文字里找不到链接'); return; }
     setBusy(true);
-    const r = await linkPreview(url);
+    try {
+      // Same AI read as 收集攻略: opens the post, finds the shop's name, address and location.
+      const { places, post } = await aiExtract({ text: text || raw || url, url, tripRegions: trip.regions });
+      const p = places[0];
+      const cover = post?.cover || p?.thumbnail || '';
+      setC((x) => ({
+        ...x,
+        ...(p ? { name: p.title, address: p.address || x.address || '', lat: p.lat ?? x.lat ?? null, lng: p.lng ?? x.lng ?? null, note: x.note || p.note || '' } : {}),
+        photos: cover && !(x.photos || []).length ? [{ id: `${Date.now()}`, type: 'image', url: cover, title: '贴文封面', addedAt: Date.now() }] : x.photos,
+      }));
+      if (p) toast.success(places.length > 1 ? `认出 ${places.length} 家，先用了「${p.title}」` : `认出：${p.title}`);
+      else toast('AI 没认出店名，链接已存好，店名可以自己改');
+    } catch {
+      toast('现在读不到，链接已存好，店名可以自己改');
+    }
     setBusy(false);
-    if (!r.title && !r.image) { toast('读不到这个链接的资料，可以自己填店名或加截图'); return; }
-    set({
-      name: c.name || r.title,
-      photos: r.image && !(c.photos || []).length ? [{ id: `${Date.now()}`, type: 'image', url: r.image, title: '链接图片', addedAt: Date.now() }] : c.photos,
-    });
   };
   const ok = (c.name || '').trim() || (c.link || '').trim() || (c.photos || []).length;
-  const save = () => { if (!ok) return; onSave({ ...c, name: (c.name || '').trim() || (c.link ? '链接里的店' : '截图里的店') }); onClose(); };
+  const save = () => { if (!ok) return; onSave({ ...c, link: linkOf(c.link) || c.link || '', name: (c.name || '').trim() || (c.link ? '链接里的店' : '截图里的店') }); onClose(); };
   return (
     <Sheet open onClose={onClose} title={cand?.name ? '候选店' : '加一家候选店'}
       footer={
@@ -68,13 +90,19 @@ function CandSheet({ open, cand, onClose, onSave, onDelete, trip, focus }) {
       }>
       <div className="space-y-3 pb-2">
         <div className="space-y-1">
-          <Label>链接（小红书 / Naver / 官网，会自动带出店名和图片）</Label>
+          <Label>链接（直接贴小红书分享的整段文字也可以，会自动读出店名和地址）</Label>
           <div className="flex gap-2">
-            <input value={c.link || ''} onChange={(e) => set({ link: e.target.value })} onBlur={readLink} autoFocus={focus === 'link'} className={`${inputCls} py-2`} placeholder="https://…" aria-label="链接" />
-            <button onClick={readLink} disabled={busy || !(c.link || '').trim()} className="shrink-0 rounded-xl bg-primary/10 text-primary px-3 text-xs font-bold disabled:opacity-40 flex items-center gap-1">
-              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}读取
+            <input value={c.link || ''} onChange={(e) => pasteLink(e.target.value)} autoFocus={focus === 'link'} className={`${inputCls} py-2`} placeholder="https://…" aria-label="链接" />
+            <button onClick={() => readLink()} disabled={busy || !(c.link || '').trim()} className="shrink-0 rounded-xl bg-primary/10 text-primary px-3 text-xs font-bold disabled:opacity-40 flex items-center gap-1">
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}{busy ? '读取中' : 'AI 读取'}
             </button>
           </div>
+          {busy && <p className="text-[11px] text-primary px-1">AI 正在读贴文，找店名和地址…</p>}
+          {linkOf(c.link) && (
+            <a href={linkOf(c.link)} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 rounded-xl bg-primary/10 text-primary py-2.5 text-sm font-bold">
+              <ExternalLink className="w-4 h-4" /> 看原贴文{detectPlatform(c.link) ? `（${detectPlatform(c.link)}）` : ''}
+            </a>
+          )}
         </div>
         <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
           <Row label="店名"><input value={c.name || ''} onChange={(e) => set({ name: e.target.value })} className={field} placeholder="例：Juno Hair 弘大店" aria-label="店名" /></Row>
@@ -155,7 +183,7 @@ function ChooseSheet({ open, wish, cand, onClose, state, trip, book }) {
       actions.addSaves(trip.id, [{
         id: sid, title: cand.name, nameLocal: cand.name, region: wish.region || trip.regions[0] || '', area: '', category: 'experience',
         subtype: wish.type === 'spa' ? '汗蒸SPA' : wish.type === 'class' ? '课程DIY' : '体验', address: cand.address || '', lat: cand.lat ?? null, lng: cand.lng ?? null,
-        geo: hasCoords(cand) ? 'manual' : '', platform: '手动', url: cand.link || '', verdict: 'recommend', note: `${t.emoji} ${wish.title}${cand.price ? ` · ${cand.price}` : ''}`, noWish: true,
+        geo: hasCoords(cand) ? 'manual' : '', platform: '手动', url: linkOf(cand.link), verdict: 'recommend', note: `${t.emoji} ${wish.title}${cand.price ? ` · ${cand.price}` : ''}`, noWish: true,
       }]);
     }
     actions.addToPlan(sid, day);
@@ -296,11 +324,11 @@ function WishSheet({ open, wish, onClose, state, trip, onChoose }) {
               <button onClick={() => setCand({ c })} className="flex-1 min-w-0 flex items-center gap-2.5 text-left">
                 <Thumb c={c} emoji={t.emoji} />
                 <span className="flex-1 min-w-0">
-                  <span className="block text-sm font-bold truncate">{c.name}</span>
+                  <span className="block text-sm font-bold truncate">{candName(c)}</span>
                   <span className="block text-[11px] text-muted-foreground line-clamp-2">{candInfo(c, hotel) || '点开加价格、备注、截图'}</span>
                 </span>
               </button>
-              {c.link && <a href={c.link} target="_blank" rel="noreferrer" aria-label="打开链接" className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center shrink-0 text-muted-foreground"><Link2 className="w-4 h-4" /></a>}
+              {linkOf(c.link) && <a href={linkOf(c.link)} target="_blank" rel="noreferrer" aria-label="打开链接" className="rounded-lg bg-primary/10 text-primary px-2 py-1.5 text-[11px] font-bold shrink-0 flex items-center gap-1"><ExternalLink className="w-3.5 h-3.5" />{detectPlatform(c.link) || '链接'}</a>}
               {chosen
                 ? <span className="text-[11px] font-bold text-primary shrink-0">✓ 已选</span>
                 : <button onClick={() => choose(c)} className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold ${live?.chosenId ? 'bg-muted text-foreground' : 'bg-primary text-primary-foreground'}`}>{live?.chosenId ? '换成这家' : '选这家'}</button>}
@@ -395,12 +423,12 @@ export default function Wishes({ state, trip, openBook }) {
                 <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 shrink-0 ${st.cls}`}>{st.label}</span>
               </span>
               <span className="block text-[11px] text-muted-foreground mt-1">
-                {ch ? <>✓ 选了 <b className="text-foreground">{ch.name}</b> · {md(w.day)}{w.time ? ` ${w.time}` : ''}{w.booked ? ' 固定' : ''}{w.ref ? ` · 预约号 ${w.ref}` : ''}</>
+                {ch ? <>✓ 选了 <b className="text-foreground">{candName(ch)}</b> · {md(w.day)}{w.time ? ` ${w.time}` : ''}{w.booked ? ' 固定' : ''}{w.ref ? ` · 预约号 ${w.ref}` : ''}</>
                   : [w.region && trip.regions.length > 1 && `想在 ${w.region}`, w.days.length && w.days.map(md).join('、'), w.forWhom, w.note].filter(Boolean).join(' · ') || (w.candidates.length ? '' : '只是想法，先记着')}
               </span>
               {w.candidates.length > 0 && !w.booked && (
                 <span className="flex flex-wrap gap-1 mt-1.5">
-                  {w.candidates.map((c) => <span key={c.id} className={`text-[10.5px] font-bold rounded-lg px-1.5 py-0.5 ${c.id === w.chosenId ? 'bg-foreground text-background' : 'bg-muted'}`}>{c.name}{c.price ? ` ${c.price}` : ''}</span>)}
+                  {w.candidates.map((c) => <span key={c.id} className={`text-[10.5px] font-bold rounded-lg px-1.5 py-0.5 ${c.id === w.chosenId ? 'bg-foreground text-background' : 'bg-muted'}`}>{candName(c)}{c.price ? ` ${c.price}` : ''}</span>)}
                 </span>
               )}
             </button>
