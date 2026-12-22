@@ -190,3 +190,18 @@ export function parseMany(raw, tripRegions) {
   // `raw` is kept so the AI step can read the full original snippet.
   return chunks.map((c) => ({ ...parseShare(c, tripRegions), raw: c.trim() })).filter((d) => d.title || d.url);
 }
+
+/**
+ * A pasted share text ("三女勇闯🇰🇷韩女tony… http://xhslink.com/… 复制后打开【小红书】…")
+ * split into its link and a title. A bare link gives { url, title: '' }.
+ */
+export function splitShare(text) {
+  const raw = String(text || '');
+  const url = (raw.match(URL_RE) || [])[0] || '';
+  const rest = cleanText(raw);
+  const title = rest ? (extractTitle(rest) || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+  return { url, title };
+}
+
+/** The openable link inside whatever was stored (older rows kept the whole share text). */
+export const linkOf = (s) => (String(s || '').match(URL_RE) || [])[0] || '';

@@ -4,6 +4,7 @@ import { Check, Plus, Loader2, Link2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { actions, ofTrip, memberName } from '../lib/store';
 import { linkPreview } from '../lib/ai';
+import { splitShare, linkOf } from '../lib/parse';
 import { imageUrl } from '../lib/files';
 import { Sheet, Chip, Empty, PrimaryButton, inputCls } from '../components/ui';
 import Attachments from '../components/Attachments';
@@ -38,21 +39,28 @@ function ShopItemSheet({ open, item, onClose, trip, state }) {
   // Shopping places from 攻略库, to pick where to buy.
   const shops = ofTrip(state.saves, trip).filter((s) => s.category === 'shopping' && s.verdict !== 'avoid').slice(0, 12);
 
-  const readLink = async () => {
-    const url = d.link.trim();
-    if (!/^https?:\/\//i.test(url)) return;
+  const pasteLink = (text) => {
+    const { url, title } = splitShare(text);
+    if (url && text.trim() !== url) set({ link: url, title: d.title || title });
+    else set({ link: text });
+    if (url && url !== linkOf(d.link)) readLink(url);
+  };
+  const readLink = async (u) => {
+    const url = u || linkOf(d.link);
+    if (!url) { if (d.link.trim()) toast('这段文字里找不到链接'); return; }
     setBusy(true);
     const r = await linkPreview(url);
     setBusy(false);
-    if (!r.title && !r.image) { toast('读不到这个链接的资料，可以自己填名称或加截图'); return; }
-    set({
-      title: d.title || r.title,
-      photos: r.image && !d.photos.length ? [{ id: `${Date.now()}`, type: 'image', url: r.image, title: '链接图片', addedAt: Date.now() }] : d.photos,
-    });
+    if (!r.title && !r.image) { toast(d.title ? '链接存好了（这个平台读不到图片，可以自己加截图）' : '读不到这个链接的资料，可以自己填名称或加截图'); return; }
+    setD((x) => ({
+      ...x,
+      title: x.title || r.title,
+      photos: r.image && !x.photos.length ? [{ id: `${Date.now()}`, type: 'image', url: r.image, title: '链接图片', addedAt: Date.now() }] : x.photos,
+    }));
   };
   const save = () => {
     if (!d.title.trim() && !d.link.trim() && !d.photos.length) return;
-    const row = { ...d, title: d.title.trim() || (d.link ? '链接里的商品' : '截图里的商品') };
+    const row = { ...d, link: linkOf(d.link) || d.link, title: d.title.trim() || (d.link ? '链接里的商品' : '截图里的商品') };
     if (item) actions.updateShopItem(item.id, row); else { actions.addShopItem(trip.id, row); toast.success(`已加进清单：${row.title}`); }
     onClose();
   };
@@ -67,13 +75,14 @@ function ShopItemSheet({ open, item, onClose, trip, state }) {
       }>
       <div className="space-y-3 pb-2">
         <div className="space-y-1">
-          <p className="text-[11px] font-bold text-muted-foreground px-1">链接（网店、小红书…，会自动带出名称和图片）</p>
+          <p className="text-[11px] font-bold text-muted-foreground px-1">链接（网店、小红书…，整段分享文字也可以直接贴）</p>
           <div className="flex gap-2">
-            <input value={d.link} onChange={(e) => set({ link: e.target.value })} onBlur={readLink} className={`${inputCls} py-2`} placeholder="https://…" aria-label="链接" />
-            <button onClick={readLink} disabled={busy || !d.link.trim()} className="shrink-0 rounded-xl bg-primary/10 text-primary px-3 text-xs font-bold disabled:opacity-40 flex items-center gap-1">
+            <input value={d.link} onChange={(e) => pasteLink(e.target.value)} className={`${inputCls} py-2`} placeholder="https://…" aria-label="链接" />
+            <button onClick={() => readLink()} disabled={busy || !d.link.trim()} className="shrink-0 rounded-xl bg-primary/10 text-primary px-3 text-xs font-bold disabled:opacity-40 flex items-center gap-1">
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}读取
             </button>
           </div>
+          {linkOf(d.link) && <a href={linkOf(d.link)} target="_blank" rel="noreferrer" className="block text-center rounded-xl bg-primary/10 text-primary py-2 text-sm font-bold">↗ 打开链接</a>}
         </div>
         <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
           <Row label="名称"><input value={d.title} onChange={(e) => set({ title: e.target.value })} className={field} placeholder="例：COSRX 面膜、Gentle Monster 墨镜" aria-label="名称" /></Row>
@@ -166,7 +175,7 @@ function BuyList({ state, trip }) {
                   </span>
                 </span>
               </button>
-              {x.link && <a href={x.link} target="_blank" rel="noreferrer" aria-label="打开链接" className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center shrink-0 text-muted-foreground"><Link2 className="w-4 h-4" /></a>}
+              {linkOf(x.link) && <a href={linkOf(x.link)} target="_blank" rel="noreferrer" aria-label="打开链接" className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center shrink-0 text-muted-foreground"><Link2 className="w-4 h-4" /></a>}
             </div>
           ))}
         </section>
