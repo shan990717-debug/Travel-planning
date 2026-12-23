@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { seedState } from './seed';
 import { supabase, sharedMode } from './supabase';
 import { detectWishType, addSaveAsWish } from './wishes';
+import { hasCoords, km } from './geo';
 
 /*
  * One in-memory store drives the UI. Two backends:
@@ -445,12 +446,36 @@ export const actions = {
   /* --- 行程 --- */
 
   /** Put a place on a day (day '' = 待安排), at the end of that day. */
-  addToPlan(id, day) {
+  /**
+   * Put a place on a day. By default it goes where it adds the least walking
+   * (between the two stops it is nearest to, 顺路) — no AI needed; pass
+   * { route: false } to just add it at the end (the AI planner orders itself).
+   */
+  addToPlan(id, day, { route = true } = {}) {
     set((s) => {
       const save = s.saves.find((x) => x.id === id);
       if (!save || save.verdict === 'avoid') return {};
-      const last = Math.max(0, ...s.saves.filter((x) => x.tripId === save.tripId && x.inPlan && x.planDay === day && x.id !== id).map((x) => x.planOrder || 0));
-      return { saves: s.saves.map((x) => (x.id === id ? { ...x, inPlan: true, planDay: day || '', planOrder: last + 1, planTime: String(x.planTime || '').startsWith('=') ? x.planTime : '', planMeal: '', planReason: '' } : x)) };
+      const others = s.saves.filter((x) => x.tripId === save.tripId && x.inPlan && x.planDay === day && x.id !== id)
+        .sort((a, b) => (a.planOrder ?? 999) - (b.planOrder ?? 999) || a.createdAt - b.createdAt);
+      const last = Math.max(0, ...others.map((x) => x.planOrder || 0));
+      const base = { inPlan: true, planDay: day || '', planTime: String(save.planTime || '').startsWith('=') ? save.planTime : '', planMeal: '', planReason: '' };
+      let order = { [id]: last + 1 };
+      const located = others.filter(hasCoords);
+      if (route && day && hasCoords(save) && located.length) {
+        // Cheapest insertion: before the first, after the last, or between two neighbours.
+        let best = { at: others.length, cost: km(located[located.length - 1], save) };
+        const first = km(save, located[0]);
+        if (first < best.cost) best = { at: others.indexOf(located[0]), cost: first };
+        for (let i = 0; i + 1 < located.length; i += 1) {
+          const a = located[i]; const b = located[i + 1];
+          const cost = km(a, save) + km(save, b) - km(a, b);
+          if (cost < best.cost) best = { at: others.indexOf(b), cost };
+        }
+        const list = [...others];
+        list.splice(best.at, 0, save);
+        order = Object.fromEntries(list.map((x, k) => [x.id, k + 1]));
+      }
+      return { saves: s.saves.map((x) => (x.id === id ? { ...x, ...base, planOrder: order[id] } : order[x.id] != null ? { ...x, planOrder: order[x.id] } : x)) };
     });
   },
 

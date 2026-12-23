@@ -115,7 +115,8 @@ async function kakaoAddress(query, size = 5) {
   }));
 }
 
-export async function searchPoints(query, korea) {
+/** near { lat, lng }: list the closest branches first (a chain store has many). */
+export async function searchPoints(query, korea, near = null) {
   const out = [];
   try {
     const key = process.env.KAKAO_REST_API_KEY;
@@ -130,7 +131,8 @@ export async function searchPoints(query, korea) {
       if (out.length) return out;
     }
     if (korea && key) {
-      const r = await fetch(`${KAKAO}/v2/local/search/keyword.json?size=5&query=${encodeURIComponent(query)}`, { headers: { Authorization: `KakaoAK ${key}` }, ...timed(6000) });
+      const by = near ? `&x=${near.lng}&y=${near.lat}&sort=distance` : '';
+      const r = await fetch(`${KAKAO}/v2/local/search/keyword.json?size=${near ? 10 : 5}&query=${encodeURIComponent(query)}${by}`, { headers: { Authorization: `KakaoAK ${key}` }, ...timed(6000) });
       if (r.ok) for (const d of (await r.json()).documents || []) out.push({ name: d.place_name, address: d.road_address_name || d.address_name, lat: Number(d.y), lng: Number(d.x) });
     }
     if (!out.length) {

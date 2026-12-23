@@ -4,6 +4,7 @@ import { daysOf, dayTitle, stopsOf, timelineOf, daySettings, encodeFixed, fixedT
 import { toMin } from '../../server/schedule.js';
 import { areasOf } from './areas';
 import { km, hasCoords } from './geo';
+import { noteWithHint } from './parse';
 
 /*
  * AI 帮我排整个旅行.
@@ -90,7 +91,7 @@ export function buildTripInput(trip, { mode, pace, prefs, days: picked = [], ref
   // The area each place is in (grouped by real distance) helps the AI keep a day to one or two neighbourhoods.
   const zones = areasOf(st, trip);
   const zoneOf = (id) => { const z = zones.find((a) => !a.scattered && a.members.some((m) => m.id === id)); return z ? `区域:${z.name}` : ''; };
-  const places = usable.map((s) => ({ id: s.id, title: s.title, city: s.region, area: zoneOf(s.id) || s.area, kind: kind(s, CAT[s.category]), note: s.note }));
+  const places = usable.map((s) => ({ id: s.id, title: s.title, city: s.region, area: zoneOf(s.id) || s.area, kind: kind(s, CAT[s.category]), note: noteWithHint(s) }));
   // 必去推荐 not already in 攻略库, from every list this trip has.
   const have = new Set(saves.flatMap((s) => [norm(s.title), norm(s.nameLocal)]).filter(Boolean));
   const seen = new Set();
@@ -101,7 +102,7 @@ export function buildTripInput(trip, { mode, pace, prefs, days: picked = [], ref
     const k = `${p.city || ''}:${p.name}`;
     if (seen.has(k) || have.has(norm(p.name)) || (p.nameLocal && have.has(norm(p.nameLocal)))) return;
     seen.add(k);
-    extras.push({ id: `ref:${k}`, title: p.name, city: p.city, area: p.area || d.theme, kind: CAT[p.category] || '', note: p.tip, place: p, fromRef: r.data.title });
+    extras.push({ id: `ref:${k}`, title: p.name, city: p.city, area: p.area || d.theme, kind: CAT[p.category] || '', note: noteWithHint(p), place: p, fromRef: r.data.title });
   })));
   st.mustLists.filter((m) => m.tripId === trip.id && !m.city.startsWith('ref:')).forEach((m) => {
     const city = m.city.split('|')[0];
@@ -109,7 +110,7 @@ export function buildTripInput(trip, { mode, pace, prefs, days: picked = [], ref
       const k = `${city}:${p.name}`;
       if (seen.has(k) || have.has(norm(p.name)) || (p.nameLocal && have.has(norm(p.nameLocal)))) return;
       seen.add(k);
-      extras.push({ id: `must:${k}`, title: p.name, city, area: p.area, kind: kind(p, CAT[p.category]), note: p.tip, place: { ...p, city } });
+      extras.push({ id: `must:${k}`, title: p.name, city, area: p.area, kind: kind(p, CAT[p.category]), note: noteWithHint(p), place: { ...p, city } });
     });
   });
   // A short outline of each 参考攻略 for the AI to learn the grouping and order from.
@@ -194,9 +195,9 @@ export async function applyTripPlan(trip, plan, mode, onProgress) {
         platform: x.fromRef ? '参考攻略' : 'AI 推荐', url: '', verdict: 'recommend', ai: true, unsure: false,
       }]);
       const saved = ofTrip(getState().saves, trip).find((s) => norm(s.title) === norm(p.name));
-      if (saved) actions.addToPlan(saved.id, d.day);
+      if (saved) actions.addToPlan(saved.id, d.day, { route: false });
     } else {
-      actions.addToPlan(x.id, d.day);
+      actions.addToPlan(x.id, d.day, { route: false });
     }
   }));
   const todos = (plan.todos || []).filter((t) => t.on);

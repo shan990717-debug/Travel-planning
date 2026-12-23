@@ -205,3 +205,35 @@ export function splitShare(text) {
 
 /** The openable link inside whatever was stored (older rows kept the whole share text). */
 export const linkOf = (s) => (String(s || '').match(URL_RE) || [])[0] || '';
+
+/*
+ * When a place is best visited, from its name, type and the post's note:
+ * 'night' (夜景、灯光秀、夜市、日落…) or 'morning' (一早去、开门就排…), else ''.
+ */
+const NIGHT_RE = /夜景|晚上|夜晚|夜间|晚间|灯光|点灯|亮灯|灯笼|夜市|日落|夕阳|黄昏|傍晚|夜游|天黑|night/i;
+const MORNING_RE = /适合早上|一早|清晨|早上去|早点去|早起|开门就|开门前|日出|上午去|早上人少/;
+export function timeHint(s) {
+  const note = s?.note || s?.tip || '';
+  // Set by hand in 攻略详情: 适合晚上｜… / 适合早上｜… / 时段不限｜…
+  const hand = /^(适合晚上|适合早上|时段不限)｜/.exec(note);
+  if (hand) return { 适合晚上: 'night', 适合早上: 'morning', 时段不限: '' }[hand[1]];
+  const text = `${s?.title || ''} ${s?.subtype || ''} ${s?.note || ''} ${s?.tip || ''}`;
+  if (s?.subtype === '夜景' || NIGHT_RE.test(text)) return 'night';
+  if (MORNING_RE.test(text)) return 'morning';
+  return '';
+}
+export const TIME_HINT = { night: { label: '🌙 适合晚上', tag: '【适合晚上】' }, morning: { label: '🌅 适合早上', tag: '【适合早上】' } };
+/** The note with 【适合晚上】 in front, so the AI planners put it at the right time of day. */
+export const noteWithHint = (s) => { const h = timeHint(s); return `${h ? TIME_HINT[h].tag : ''}${s?.note || s?.tip || ''}`; };
+
+/** Places the AI suggested (必去推荐 / AI 排行程补的), not ones we collected ourselves. */
+export const isAiPick = (s) => s?.platform === 'AI 推荐';
+export const AI_BADGE = 'rounded-full px-2 py-0.5 font-bold bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200';
+export const NIGHT_BADGE = 'rounded-full px-2 py-0.5 font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200';
+
+/** The note with the time of day set by hand ('' night morning none → 时段不限). */
+export function withTimeHint(note, hint) {
+  const rest = String(note || '').replace(/^(适合晚上|适合早上|时段不限)｜/, '');
+  const tag = { night: '适合晚上', morning: '适合早上', none: '时段不限' }[hint];
+  return tag ? `${tag}｜${rest}` : rest;
+}

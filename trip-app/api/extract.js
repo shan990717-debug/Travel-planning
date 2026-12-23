@@ -40,7 +40,7 @@ const SCHEMA = {
           category: { type: 'STRING', enum: ['food', 'place', 'experience', 'shopping'] },
           subtype: { type: 'STRING', description: '种类，从提示里给的清单选一个' },
           address: { type: 'STRING', description: '帖子里有写的地址；没有就留空' },
-          tip: { type: 'STRING', description: '一句话重点：推荐什么、营业时间、要不要排队（简体中文，30字内）' },
+          tip: { type: 'STRING', description: '一句话重点：推荐什么、营业时间、要不要排队；适合晚上 / 早上去的（夜景、灯光秀、夜市、一早排队…）开头写「适合晚上」或「适合早上」（简体中文，30字内）' },
           search_query: { type: 'STRING', description: '拿去地图搜索最容易找到这家店的关键字，用当地语言，例如「연남동 하하 식당」' },
           confidence: { type: 'NUMBER', description: '0-1，有多确定这家店认对了' },
           verdict: { type: 'STRING', enum: ['recommend', 'avoid'], description: '帖子是推荐这里，还是叫人别去（避雷）' },

@@ -74,7 +74,7 @@ function References({ trip, state, off, setOff }) {
  * AI 帮我排整个旅行: choose pace / preferences → preview which places go on
  * which day (AI 推荐 ones can be unticked) → 套用, then each day is sorted.
  */
-export default function TripPlanSheet({ open, onClose, trip }) {
+export default function TripPlanSheet({ open, onClose, trip, initialDays }) {
   const state = useTripState();
   const [step, setStep] = useState('setup'); // setup | loading | preview | applying
   const [pace, setPace] = useState('normal');
@@ -85,7 +85,7 @@ export default function TripPlanSheet({ open, onClose, trip }) {
   const [refsOff, setRefsOff] = useState([]);
   const [plan, setPlan] = useState(null);
   const [progress, setProgress] = useState([0, 0]);
-  useEffect(() => { if (open) { setStep('setup'); setPlan(null); } }, [open]);
+  useEffect(() => { if (open) { setStep('setup'); setPlan(null); if (initialDays?.length) { setMode('pick'); setPicked(initialDays); } } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open) return <Sheet open={false} onClose={onClose} />;
 
   const days = daysOf(trip);
@@ -107,13 +107,39 @@ export default function TripPlanSheet({ open, onClose, trip }) {
   const busy = step === 'loading' || step === 'applying';
 
   return (
-    <Sheet open onClose={busy ? () => {} : onClose} title="AI 帮我排整个旅行"
+    <Sheet open onClose={busy ? () => {} : onClose} title="✨ AI 帮我排"
       footer={step === 'setup' ? <PrimaryButton onClick={start} disabled={!days.length || (mode === 'pick' && !picked.length)}>{!days.length ? '先设定旅行日期' : mode === 'pick' ? (picked.length ? `开始排（${picked.length} 天）` : '先选要排哪几天') : '开始排'}</PrimaryButton>
         : step === 'preview' ? <PrimaryButton onClick={apply} disabled={!plan.days.length}>套用（{plan.days.length} 天）</PrimaryButton>
           : null}>
       {step === 'setup' && (
         <div className="space-y-4 pb-2">
-          <p className="text-xs text-muted-foreground">AI 会看攻略库所有地点（避雷的不算）、订单（住哪里、哪天搭车 / 飞机），按城市和商圈分到每一天，不够的从必去推荐补，再排好每天的顺序。先给你看预览，确认才写进行程。</p>
+          {/* Scope first: the whole trip, or only some days */}
+          <div className="space-y-2">
+            <button onClick={() => setMode(mode === 'pick' ? 'keep' : mode)} className={`w-full rounded-2xl border-[1.5px] p-3 text-left ${mode !== 'pick' ? 'border-violet-500 bg-violet-50 dark:bg-violet-500/10' : 'border-border bg-card'}`}>
+              <p className="text-sm font-extrabold">🗺 整个旅行</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">把攻略库、必去、要做分配到每一天（按酒店在哪个城市、哪区顺路），再排好每天顺序。适合刚开始、还很空的时候。</p>
+              {mode !== 'pick' && (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-white/70 dark:bg-white/5 p-1 text-xs font-bold mt-2" onClick={(e) => e.stopPropagation()}>
+                  {[['keep', lockedDays.length ? `保留排好的 ${lockedDays.length} 天` : '只排空的天'], ['all', '全部重排']].map(([v, label]) => (
+                    <span key={v} role="button" onClick={() => setMode(v)} className={`rounded-lg py-1.5 text-center ${mode === v ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>{label}</span>
+                  ))}
+                </div>
+              )}
+            </button>
+            <div role="button" onClick={() => mode !== 'pick' && setMode('pick')} className={`w-full rounded-2xl border-[1.5px] p-3 text-left ${mode === 'pick' ? 'border-violet-500 bg-violet-50 dark:bg-violet-500/10' : 'border-border bg-card'}`}>
+              <p className="text-sm font-extrabold">📅 只排某几天</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">其他天不动。适合大部分排好了、只想重排几天。</p>
+              {mode === 'pick' && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {days.map((d, i) => {
+                    const n = stopsOf(state, trip, d).length;
+                    return <Chip key={d} active={picked.includes(d)} onClick={() => setPicked((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d]))}>D{i + 1} {md(d)}{n ? ` · ${n}站` : ''}</Chip>;
+                  })}
+                </div>
+              )}
+            </div>
+            <p className="text-[11px] text-muted-foreground">📌 固定时间、订单不会动。排完先给你看预览，按「套用」才会改。</p>
+          </div>
           <References trip={trip} state={state} off={refsOff} setOff={setRefsOff} />
           <Field label="想做的事（跟 AI 说，它会照着排）" hint="有日期、时间就写进去；要先买票 / 预约的，AI 会加进须知">
             <textarea value={wishes} onChange={(e) => setWishes(e.target.value)} rows={4}
@@ -131,21 +157,6 @@ export default function TripPlanSheet({ open, onClose, trip }) {
           </Field>
           <Field label="偏好（可以多选）">
             <div className="flex flex-wrap gap-1.5">{PREFS.map((p) => <Chip key={p} active={prefs.includes(p)} onClick={() => togglePref(p)}>{p}</Chip>)}</div>
-          </Field>
-          <Field label="要排哪几天" hint={mode === 'keep' ? (lockedDays.length ? `${lockedDays.length} 天已经有地点，会保留` : '现在每一天都是空的') : mode === 'pick' ? '选的那几天会重新排（固定时间的安排会留着）；其他天不动' : '每一天都重新排（固定时间的安排会留着）'}>
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-muted p-1 text-xs font-bold">
-              {[['keep', '只排空的天'], ['pick', '选几天'], ['all', '全部重排']].map(([v, label]) => (
-                <button key={v} onClick={() => setMode(v)} className={`rounded-lg py-2 ${mode === v ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>{label}</button>
-              ))}
-            </div>
-            {mode === 'pick' && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {days.map((d, i) => {
-                  const n = stopsOf(state, trip, d).length;
-                  return <Chip key={d} active={picked.includes(d)} onClick={() => setPicked((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d]))}>D{i + 1} {md(d)}{n ? ` · ${n}站` : ''}</Chip>;
-                })}
-              </div>
-            )}
           </Field>
         </div>
       )}

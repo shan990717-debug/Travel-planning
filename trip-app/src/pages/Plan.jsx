@@ -1,17 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useOutletContext, useSearchParams } from 'react-router-dom';
-import { Sparkles, Loader2, Plus, ChevronUp, ChevronDown, Home, Flag, Settings2, Check, MoreHorizontal, AlertTriangle, Inbox } from 'lucide-react';
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Sparkles, Loader2, Plus, ChevronUp, ChevronDown, Home, Flag, Settings2, Check, AlertTriangle, Inbox } from 'lucide-react';
 import { toast } from 'sonner';
-import { actions, memberName } from '../lib/store';
+import { actions } from '../lib/store';
 import { orderDay } from '../lib/autoPlan';
 import TripPlanSheet from '../components/TripPlanSheet';
-import { daysOf, stopsOf, planned, timelineOf, routeLinks, MEAL_LABEL, fmtMin, UNPLANNED, fixedTime, encodeFixed } from '../lib/plan';
+import { daysOf, stopsOf, planned, timelineOf, routeLinks, MEAL_LABEL, fmtMin, UNPLANNED, fixedTime, encodeFixed, travel } from '../lib/plan';
 import { bookingsForDay } from '../lib/bookings';
 import { transitEnabled, fetchLegs } from '../lib/transit';
 import { tripPhase } from '../lib/tripInfo';
 import { todayISO, md, weekday } from '../lib/dates';
-import { categoryOf } from '../lib/parse';
-import { hasCoords } from '../lib/geo';
+import { categoryOf, isAiPick, timeHint, TIME_HINT, AI_BADGE, NIGHT_BADGE, linkOf } from '../lib/parse';
+import { hasCoords, km, fmtKm, mapLinks } from '../lib/geo';
+import AnchorSheet from '../components/AnchorSheet';
 import { Sheet, Chip, Field, Empty, inputCls } from '../components/ui';
 import DaySettingsSheet from '../components/DaySettingsSheet';
 import AddStopsSheet from '../components/AddStopsSheet';
@@ -39,26 +40,61 @@ export function RouteButtons({ from, to, mode, size = 'sm' }) {
   );
 }
 
-function Leg({ leg, from, to }) {
+const LEG_MODES = [['', '自动', '按距离自动选'], ['transit', '🚇 地铁公交', ''], ['taxi', '🚕 打车', ''], ['walk', '🚶 走路', '']];
+const LEG_ICON = { walk: '🚶', taxi: '🚕', transit: '🚇', unknown: '🚇' };
+
+/** Save how this leg is travelled (plan_days.legs), '' = back to automatic. */
+function setLegMode(trip, set, leg, mode) {
+  const legs = (set.legs || []).filter((l) => !(l.from === leg.from && l.to === leg.to));
+  actions.updatePlanDay(trip.id, set.day, { legs: mode ? [...legs, { from: leg.from, to: leg.to, mode }] : legs });
+}
+const nameOf = (p) => p?.title || p?.name || '';
+
+/** One thin line between two stops: how long it takes; tap › for the way and navigation. */
+function Leg({ leg, onOpen }) {
   if (!leg) return null;
   if (leg.mode === 'none') return <p className="pl-[52px] py-1.5 text-[11px] text-muted-foreground">（时间已经包含来回交通）</p>;
-  const walk = leg.mode === 'walk';
   return (
     <div className="flex items-center gap-2 pl-[15px]">
       <div className="w-0.5 self-stretch border-l-2 border-dashed border-border" />
-      <div className="flex-1 flex items-center gap-2 py-2 pl-3">
-        <span className="text-xs text-muted-foreground flex-1">
-          {walk ? '🚶 步行' : leg.real ? '🚇' : leg.mode === 'transit' ? '🚇 搭车约' : '🚇 约'} <b className="text-foreground">{leg.minutes} 分</b>
-          {leg.real ? <>
-            {leg.route?.length > 0 && <span className="text-foreground"> · {leg.route.join(' → ')}</span>}
-            {leg.fare && ` · ₩${leg.fare.toLocaleString()}`}
-          </> : leg.km != null && ` · ${leg.km} km`}
-          {leg.mode === 'unknown' && '（没有位置，先估 20 分）'}
-          {leg.mode === 'transit' && !leg.real && transitEnabled && <span className="text-[10px]">（估算）</span>}
-        </span>
-        <RouteButtons from={from} to={to} mode={leg.mode} />
-      </div>
+      <button onClick={onOpen} aria-label="选交通方式" className="flex-1 py-2 pl-3 text-left text-xs text-muted-foreground flex items-center gap-1">
+        {LEG_ICON[leg.mode] || '🚇'} <b className="text-foreground">{fmtMin(leg.minutes)}</b>
+        {leg.mode === 'taxi' && leg.fare ? <span className="text-foreground"> · ₩{leg.fare.toLocaleString()}</span> : null}
+        {leg.mode === 'unknown' && <span>（没有位置，先估）</span>}
+        <span className="text-primary font-black ml-0.5">›</span>
+      </button>
     </div>
+  );
+}
+
+/** How to go (自动 / 地铁公交 / 打车 / 走路, each with its time) + Naver / Kakao / Google. */
+function LegSheet({ leg, from, to, trip, set, onClose }) {
+  if (!leg) return <Sheet open={false} onClose={onClose} />;
+  const est = (m) => (m && hasCoords(from) && hasCoords(to) ? travel(from, to, m) : null);
+  return (
+    <Sheet open onClose={onClose} title={`${LEG_ICON[leg.mode] || '🚇'} ${nameOf(from).slice(0, 12)} → ${nameOf(to).slice(0, 12)}`}>
+      <div className="space-y-4 pb-2">
+        <Field label="怎么去" hint="只影响这一段；后面的时间会自动重算">
+          <div className="space-y-1.5">
+            {LEG_MODES.map(([v, label, sub]) => {
+              const e = est(v);
+              const on = (leg.chosen || '') === v;
+              const info = v === '' ? `${sub} · 现在 ${fmtMin(leg.minutes)}`
+                : e ? `${fmtMin(e.minutes)}${e.km != null ? ` · ${fmtKm(e.km)}` : ''}${e.fare ? ` · 约 ₩${e.fare.toLocaleString()}` : ''}` : '';
+              return (
+                <button key={v} onClick={() => { setLegMode(trip, set, leg, v); onClose(); }}
+                  className={`w-full rounded-xl border px-3 py-2.5 flex items-center gap-2 text-left ${on ? 'border-foreground bg-foreground text-background' : 'border-border bg-card'}`}>
+                  <span className="text-sm font-bold">{label}</span>
+                  <span className={`ml-auto text-xs ${on ? 'opacity-80' : 'text-muted-foreground'}`}>{info}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+        {leg.real && leg.route?.length > 0 && <p className="text-xs text-muted-foreground">🚇 路线：{leg.route.join(' → ')}{leg.fare ? ` · ₩${leg.fare.toLocaleString()}` : ''}</p>}
+        <Field label="导航"><RouteButtons from={from} to={to} mode={leg.mode} size="lg" /></Field>
+      </div>
+    </Sheet>
   );
 }
 
@@ -75,53 +111,67 @@ function EndPoint({ icon: Icon, name, time, sub }) {
   );
 }
 
-function StopCard({ s, i, n, onMove, onMore, onOpen, state, trip }) {
+/** Far from where the day starts and ends: probably a branch in another city (a chain store). */
+const FAR_KM = 40;
+const farFrom = (set, s) => {
+  if (!set || !hasCoords(s)) return null;
+  const d = [set.start, set.end].filter(hasCoords).map((p) => km(p, s));
+  return d.length ? Math.min(...d) : null;
+};
+
+/** Everything worth a look about one stop, shown together behind one ⚠️. */
+function warningsOf(s, far) {
+  const w = [];
+  if (s.late) w.push(`按现在的交通赶不上 ${s.time}：前面少排一站，或换个交通方式`);
+  if (far > FAR_KM) w.push(`离今天出发点 ${fmtKm(far)}，可能定位到别的城市的分店`);
+  if (!s.fixed && timeHint(s) === 'night' && s.time < '17:00') w.push(`这里适合晚上去，现在排在 ${s.time}，可以往后挪`);
+  if (!s.fixed && timeHint(s) === 'morning' && s.time >= '12:00') w.push(`这里适合早上去，现在排在 ${s.time}`);
+  if (!hasCoords(s) && s.kind !== 'flight' && s.kind !== 'train') w.push('还没有位置，交通时间是估的');
+  return w;
+}
+
+/** The one tag a card shows: meal, then time of day, then AI 推荐. */
+function TagOf({ s }) {
+  const hint = timeHint(s);
+  if (s.meal) return <span className="rounded-full px-2 py-0.5 font-bold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{MEAL_LABEL[s.meal]}</span>;
+  if (hint) return <span className={NIGHT_BADGE}>{TIME_HINT[hint].label}</span>;
+  if (isAiPick(s)) return <span className={AI_BADGE}>🤖 AI</span>;
+  return null;
+}
+
+function StopCard({ s, i, onOpen, warn }) {
   const cat = categoryOf(s.category);
-  const by = s.addedBy && s.addedBy !== state.user?.id ? memberName(state, trip.id, s.addedBy) : '';
   return (
     <div className={`flex gap-3 items-start ${s.visited ? 'opacity-60' : ''}`}>
       <button onClick={() => actions.updateSave(s.id, { visited: !s.visited })} aria-label={s.visited ? '取消去过' : '去过了'}
         className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-black ${s.visited ? 'bg-emerald-500 text-white' : 'bg-primary text-primary-foreground'}`}>
         {s.visited ? <Check className="w-4 h-4" /> : i + 1}
       </button>
-      <div className="flex-1 min-w-0 rounded-2xl border border-border bg-card p-3">
-        <div className="flex items-start gap-2">
-          <button onClick={onOpen} className="flex-1 min-w-0 text-left">
-            <p className="text-[11px] font-bold text-primary tabular-nums">
-              <span role="button" onClick={(e) => { e.stopPropagation(); onMore(); }} className="underline decoration-dotted underline-offset-2">{s.time} · 待 {fmtMin(s.stay)} ⏰</span>
-            </p>
-            <p className={`font-bold leading-snug truncate ${s.visited ? 'line-through' : ''}`}>{cat.emoji} {s.title}</p>
-            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
-              {s.meal && <span className="rounded-full px-2 py-0.5 font-bold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{MEAL_LABEL[s.meal]}</span>}
-              <span>{s.subtype || cat.label}</span>
-              {(s.area || s.region) && <span>📍{s.area || s.region}</span>}
-              {!hasCoords(s) && <span className="text-amber-600">没有位置</span>}
-              {by && <span>· {by} 加的</span>}
-            </div>
-            {s.planReason && <p className="text-[11px] text-violet-700 dark:text-violet-300 mt-1">✨ {s.planReason}</p>}
-          </button>
-          <div className="flex flex-col -my-1 -mr-1">
-            <button onClick={() => onMove(-1)} disabled={i === 0} aria-label="往前" className="p-1 text-muted-foreground disabled:opacity-20"><ChevronUp className="w-4 h-4" /></button>
-            <button onClick={onMore} aria-label="更多" className="p-1 text-muted-foreground"><MoreHorizontal className="w-4 h-4" /></button>
-            <button onClick={() => onMove(1)} disabled={i === n - 1} aria-label="往后" className="p-1 text-muted-foreground disabled:opacity-20"><ChevronDown className="w-4 h-4" /></button>
-          </div>
+      <button onClick={onOpen} className="flex-1 min-w-0 rounded-2xl border border-border bg-card px-3 py-2.5 text-left relative">
+        {warn.length > 0 && <span className="absolute top-2 right-2 rounded-full bg-destructive/10 text-destructive text-[11px] font-black px-1.5" aria-label="要注意">⚠️</span>}
+        <p className="text-[11px] font-bold text-primary tabular-nums">{s.time} · 待 {fmtMin(s.stay)}</p>
+        <p className={`font-bold leading-snug truncate pr-6 ${s.visited ? 'line-through' : ''}`}>{cat.emoji} {s.title}</p>
+        <div className="flex items-center gap-1.5 mt-1 text-[11px] text-muted-foreground min-w-0">
+          <TagOf s={s} />
+          <span className="truncate">{s.area || s.region || s.subtype || cat.label}</span>
         </div>
-      </div>
+      </button>
     </div>
   );
 }
 
-/** A booked train / flight: fixed time, can't be moved. */
-function FixedCard({ s, onMore }) {
+/** A fixed plan: your own (📌, opens the stop sheet) or a booked train / flight (opens the booking). */
+function FixedCard({ s, onOpen, warn }) {
   const mine = s.kind === 'event';
   return (
     <div className="flex gap-3 items-start">
       <span className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-500/20 flex items-center justify-center shrink-0 text-base">{mine ? '📌' : s.kind === 'flight' ? '✈️' : '🚄'}</span>
-      <div onClick={onMore} role={mine ? 'button' : undefined} className="flex-1 min-w-0 rounded-2xl border-[1.5px] border-orange-300 bg-orange-50 dark:bg-orange-500/10 p-3">
-        <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 tabular-nums">{s.time}{s.endTime ? ` → ${s.endTime}` : ''} · {mine ? '固定时间 · 点一下可以改' : '订单（固定）'}</p>
-        <p className="font-bold leading-snug">{s.title}</p>
+      <div onClick={onOpen} role={onOpen ? 'button' : undefined} className="flex-1 min-w-0 rounded-2xl border-[1.5px] border-orange-300 bg-orange-50 dark:bg-orange-500/10 px-3 py-2.5 relative">
+        {mine && warn.length > 0 && <span className="absolute top-2 right-2 rounded-full bg-destructive/10 text-destructive text-[11px] font-black px-1.5" aria-label="要注意">⚠️</span>}
+        <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 tabular-nums">{s.time}{s.endTime ? ` → ${s.endTime}` : ''} · {mine ? '固定' : '订单'}</p>
+        <p className="font-bold leading-snug pr-6">{s.title}</p>
         {s.seats && <p className="text-[11px] text-muted-foreground mt-0.5">{s.seats}</p>}
-        {s.late && <p className="text-[11px] font-bold text-destructive mt-1">⚠️ 可能赶不上：要提早 {s.ready} 分钟到，前面少排一站</p>}
+        {!mine && s.late && <p className="text-[11px] font-bold text-destructive mt-1">⚠️ 按现在的交通赶不上 {s.time}，前面少排一站</p>}
       </div>
     </div>
   );
@@ -140,77 +190,179 @@ function FlightRow({ f, sub }) {
   );
 }
 
-/** Stay length, meal, move to another day, remove. */
-function StopSheet({ stop, onClose, onMoveDay }) {
+const Sec = ({ title, children, tone }) => (
+  <div className={`rounded-2xl border p-3 space-y-2 ${tone || 'border-border'}`}>
+    <p className="text-xs font-extrabold text-muted-foreground">{title}</p>
+    {children}
+  </div>
+);
+
+/** The one sheet for a stop: ⚠️ what to check · ⏰ time · 📍 where · 📖 the post. */
+function StopSheet({ stop, onClose, onMoveDay, onOpenInfo, onMove, order, set, korea }) {
+  const start = set?.start;
+  const startLabel = set?.startLabel;
   const [custom, setCustom] = useState('');
+  const [moving, setMoving] = useState(false);
   useEffect(() => setCustom(''), [stop?.id]);
   if (!stop) return <Sheet open={false} onClose={onClose} />;
   const ft = fixedTime(stop);
   const mine = stop.platform === '我的安排';
+  const far = farFrom(set, stop);
+  const warn = warningsOf(stop, far);
+  const post = linkOf(stop.url);
+  const map = mapLinks(stop);
   return (
-    <Sheet open onClose={onClose} title="调整这一站">
-      <div className="space-y-4 pb-2">
+    <Sheet open onClose={onClose} title={`${categoryOf(stop.category).emoji} 这一站`}>
+      <div className="space-y-3 pb-2">
         {mine ? (
           <input defaultValue={stop.title} onBlur={(e) => e.target.value.trim() && e.target.value !== stop.title && actions.updateSave(stop.id, { title: e.target.value.trim() })}
             className={`${inputCls} font-bold`} aria-label="名称" />
-        ) : <p className="font-bold">{stop.title}</p>}
-        <Field label="几点到（门票、预约就设固定时间）" hint={ft ? '固定时间：其他地点会排在它前后' : '不设的话，时间按顺序自动算'}>
+        ) : <p className="text-lg font-extrabold leading-snug">{stop.title}</p>}
+
+        {warn.length > 0 && (
+          <Sec title="⚠️ 要注意" tone="border-destructive/40 bg-destructive/5">
+            {warn.map((w) => <p key={w} className="text-xs text-destructive font-semibold">· {w}</p>)}
+          </Sec>
+        )}
+
+        <Sec title="⏰ 时间">
           <div className="flex items-center gap-2">
-            <input type="time" value={ft?.time || ''} aria-label="固定时间" className={`${inputCls} w-40 tabular-nums`}
+            <input type="time" value={ft?.time || ''} aria-label="固定时间" className={`${inputCls} w-36 tabular-nums`}
               onChange={(e) => actions.updateSave(stop.id, { planTime: encodeFixed(e.target.value, ft?.door) })} />
-            {ft && <button onClick={() => actions.updateSave(stop.id, { planTime: '' })} className="text-xs font-semibold text-muted-foreground">不固定</button>}
+            {ft ? <button onClick={() => actions.updateSave(stop.id, { planTime: '' })} className="text-xs font-semibold text-muted-foreground">不固定</button>
+              : <span className="text-[11px] text-muted-foreground">门票、预约才设；不设就自动 {stop.time}</span>}
           </div>
           {ft && (
-            <button onClick={() => actions.updateSave(stop.id, { planTime: encodeFixed(ft.time, !ft.door) })} className="flex items-center gap-2 text-xs mt-1">
+            <button onClick={() => actions.updateSave(stop.id, { planTime: encodeFixed(ft.time, !ft.door) })} className="flex items-center gap-2 text-xs">
               <span className={`w-4 h-4 rounded border-2 flex items-center justify-center ${ft.door ? 'bg-primary border-primary text-primary-foreground' : 'border-muted-foreground/40'}`}>{ft.door && <Check className="w-3 h-3" />}</span>
               时间已经包含来回交通（从酒店出门到回来）
             </button>
           )}
-        </Field>
-        <Field label="大概待多久">
           <div className="flex flex-wrap gap-1.5 items-center">
-            {[...new Set([...STAYS, ...(STAYS.includes(stop.stay) ? [] : [stop.stay])])].sort((a, b) => a - b).map((m) => <Chip key={m} active={stop.stay === m} onClick={() => actions.updateSave(stop.id, { planStay: m })}>{fmtMin(m)}</Chip>)}
+            <span className="text-[11px] text-muted-foreground mr-0.5">待</span>
+            {[...new Set([...STAYS, ...(STAYS.includes(stop.stay) ? [] : [stop.stay])])].sort((a, b) => a - b).map((m) => <Chip key={m} active={stop.stay === m} onClick={() => actions.updateSave(stop.id, { planStay: m })} className="py-1 text-[11px]">{fmtMin(m)}</Chip>)}
             <input value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="自己填"
               onBlur={() => Number(custom) > 0 && actions.updateSave(stop.id, { planStay: Math.min(900, Math.round(Number(custom))) })}
-              className="w-20 rounded-full border border-border bg-card px-3 py-1.5 text-xs" aria-label="分钟" />
-            <span className="text-xs text-muted-foreground">分</span>
+              className="w-16 rounded-full border border-border bg-card px-2.5 py-1 text-[11px]" aria-label="分钟" />
           </div>
-        </Field>
-        <Field label="是不是正餐" hint="正餐会等到用餐时间才去">
-          <div className="flex gap-1.5">
-            {[['', '不是'], ['lunch', MEAL_LABEL.lunch], ['dinner', MEAL_LABEL.dinner]].map(([v, label]) => (
-              <Chip key={v} active={(stop.meal || '') === v} onClick={() => actions.updateSave(stop.id, { planMeal: v })}>{label}</Chip>
+          <div className="flex gap-1.5 items-center">
+            {[['', '不是正餐'], ['lunch', MEAL_LABEL.lunch], ['dinner', MEAL_LABEL.dinner]].map(([v, label]) => (
+              <Chip key={v} active={(stop.meal || '') === v} onClick={() => actions.updateSave(stop.id, { planMeal: v })} className="py-1 text-[11px]">{label}</Chip>
             ))}
           </div>
-        </Field>
+          {order && !ft && (
+            <div className="flex gap-1.5 items-center">
+              <span className="text-[11px] text-muted-foreground mr-0.5">顺序</span>
+              <Chip onClick={() => onMove(-1)} className={`py-1 text-[11px] ${order.i === 0 ? 'opacity-30 pointer-events-none' : ''}`}><ChevronUp className="w-3 h-3 inline" /> 往前</Chip>
+              <Chip onClick={() => onMove(1)} className={`py-1 text-[11px] ${order.i === order.n - 1 ? 'opacity-30 pointer-events-none' : ''}`}><ChevronDown className="w-3 h-3 inline" /> 往后</Chip>
+              <span className="text-[11px] text-muted-foreground">第 {order.i + 1} / {order.n} 站</span>
+            </div>
+          )}
+        </Sec>
+
+        <Sec title="📍 位置" tone={far > FAR_KM ? 'border-destructive/40' : undefined}>
+          <p className="text-xs font-semibold">{stop.address || (hasCoords(stop) ? '已定位' : '还没有位置')}</p>
+          {far != null && <p className={`text-[11px] ${far > FAR_KM ? 'text-destructive font-bold' : 'text-muted-foreground'}`}>离{startLabel ? startLabel.replace(/^.*·\s*/, '') : '今天出发点'} {fmtKm(far)}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => setMoving(true)} className="rounded-xl bg-primary/10 text-primary py-2 text-xs font-bold">换分店 / 改位置</button>
+            <div className="flex gap-1">
+              <a href={map.naver} target="_blank" rel="noreferrer" className="flex-1 rounded-xl bg-[#03C75A] text-white py-2 text-xs font-black text-center">N</a>
+              <a href={map.kakao} target="_blank" rel="noreferrer" className="flex-1 rounded-xl bg-[#FEE500] text-black py-2 text-xs font-black text-center">K</a>
+              <a href={map.google} target="_blank" rel="noreferrer" className="flex-1 rounded-xl border border-border py-2 text-xs font-black text-center">G</a>
+            </div>
+          </div>
+        </Sec>
+
+        <Sec title="📖 攻略">
+          {(isAiPick(stop) || timeHint(stop)) && (
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              {isAiPick(stop) && <span className={AI_BADGE}>🤖 AI 推荐的，不是我们收藏的</span>}
+              {timeHint(stop) && <span className={NIGHT_BADGE}>{TIME_HINT[timeHint(stop)].label}</span>}
+            </div>
+          )}
+          {stop.note && <p className="text-xs text-violet-700 dark:text-violet-300 leading-snug">✨ {stop.note.replace(/^(适合晚上|适合早上|时段不限)｜/, '')}</p>}
+          {stop.planReason && <p className="text-[11px] text-muted-foreground">AI 为什么排这里：{stop.planReason}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            {post ? <a href={post} target="_blank" rel="noreferrer" className="rounded-xl bg-primary/10 text-primary py-2 text-xs font-bold text-center">看原贴文{stop.platform && stop.platform !== '我的安排' && stop.platform !== 'AI 推荐' ? `（${stop.platform}）` : ''}</a>
+              : <a href={map.google} target="_blank" rel="noreferrer" className="rounded-xl bg-muted py-2 text-xs font-bold text-center">⭐ Google 评论</a>}
+            <button onClick={onOpenInfo} className="rounded-xl bg-muted py-2 text-xs font-bold">{post ? '⭐ 评论 · 完整详情 ›' : '完整详情 ›'}</button>
+          </div>
+        </Sec>
+
         <div className="grid grid-cols-2 gap-2">
           <button onClick={onMoveDay} className="rounded-xl border border-border py-2.5 text-sm font-semibold">换到别天</button>
           <button onClick={() => { actions.removeFromPlan(stop.id); toast('已移出行程'); onClose(); }} className="rounded-xl border border-border py-2.5 text-sm font-semibold text-destructive">移出行程</button>
         </div>
       </div>
+      <AnchorSheet open={moving} onClose={() => setMoving(false)} korea={korea} title="换哪一家分店？" meHint="用我现在的位置"
+        near={hasCoords(start) ? start : null} nearLabel={startLabel ? startLabel.replace(/^.*·\s*/, '') : '今天出发点'} initialQuery={stop.nameLocal || stop.title}
+        onPick={(p) => {
+          actions.updateSave(stop.id, { lat: p.lat, lng: p.lng, address: p.address || p.name, geo: 'manual', placeUrl: '' });
+          toast.success(`位置改成：${p.name}`);
+        }} />
+    </Sheet>
+  );
+}
+
+/** ＋ 加: from 攻略库 · nearby backups · your own plan · 清单「要做」. */
+function AddMenu({ open, onClose, day, unplanned, wishCount, onLibrary, onOwn, onWishes, backups }) {
+  const [near, setNear] = useState(false);
+  useEffect(() => { if (open) setNear(false); }, [open]);
+  if (!open) return <Sheet open={false} onClose={onClose} />;
+  const opt = (emoji, title, sub, on) => (
+    <button onClick={on} className="w-full rounded-2xl border border-border bg-card px-3 py-3 flex items-center gap-3 text-left">
+      <span className="text-2xl">{emoji}</span>
+      <span className="flex-1 min-w-0"><span className="block text-sm font-bold">{title}</span><span className="block text-[11px] text-muted-foreground">{sub}</span></span>
+      <span className="text-muted-foreground">›</span>
+    </button>
+  );
+  return (
+    <Sheet open onClose={onClose} title={near ? '📍 这附近还可以去' : `＋ 加到 ${md(day)}`}>
+      {near ? (
+        <div className="space-y-2 pb-2">
+          {backups}
+          <p className="text-[11px] text-muted-foreground text-center pt-2">只列今天地点 1.5 km 内、还没排进来的收藏；没有的话这里是空的</p>
+          <button onClick={() => setNear(false)} className="w-full text-xs font-semibold text-muted-foreground py-1">‹ 返回</button>
+        </div>
+      ) : (
+        <div className="space-y-2 pb-2">
+          {opt('📖', '从攻略库选', unplanned ? `待安排 ${unplanned} 个 · 按离今天出发点远近排` : '按离今天出发点远近排', onLibrary)}
+          {opt('📍', '这附近还可以去', '今天地点 1.5 km 内、还没排进来的收藏', () => setNear(true))}
+          {opt('📌', '自己加一个行程', '门票、预约、倒数… 可以设固定时间', onOwn)}
+          {opt('💆', '从清单「要做」', wishCount ? `${wishCount} 件还没排（理发、美容…）` : '理发、美容、汗蒸… 选好店再排进来', onWishes)}
+          <p className="text-[11px] text-muted-foreground text-center pt-1">新加的地点会自动按顺路插进去</p>
+        </div>
+      )}
     </Sheet>
   );
 }
 
 export default function Plan() {
   const { state, trip, openSettings } = useOutletContext();
+  const navigate = useNavigate();
   const days = daysOf(trip);
   const [params, setParams] = useSearchParams();
   const phase = tripPhase(trip);
-  const fallbackDay = phase.mode === 'during' && days.includes(todayISO()) ? todayISO() : days[0] ?? UNPLANNED;
-  const day = params.get('day') != null && (params.get('day') === UNPLANNED || params.get('day') === BOARD || days.includes(params.get('day'))) ? params.get('day') : fallbackDay;
-  const isDay = !!day && day !== BOARD;
+  const fallbackDay = phase.mode === 'during' && days.includes(todayISO()) ? todayISO() : days[0] ?? BOARD;
+  const raw = params.get('day');
+  const day = raw === BOARD || raw === UNPLANNED ? BOARD : raw && days.includes(raw) ? raw : fallbackDay;
+  const isDay = day !== BOARD;
+  const lastDay = useRef(isDay ? day : days[0]);
+  if (isDay) lastDay.current = day;
   const pick = (d) => setParams(d === fallbackDay ? {} : { day: d }, { replace: true });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [libOpen, setLibOpen] = useState(false);
   const [ownOpen, setOwnOpen] = useState(false);
   const [bookingView, setBookingView] = useState(null);
   const [moreId, setMoreId] = useState(null);
+  const [legAt, setLegAt] = useState(null);
   const [moveId, setMoveId] = useState(null);
   const [openId, setOpenId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [tripPlanOpen, setTripPlanOpen] = useState(false);
+  const [poolOpen, setPoolOpen] = useState(false);
   const pills = useRef(null);
 
   // Keep the chosen day's pill in view.
@@ -222,11 +374,13 @@ export default function Plan() {
   const stops = tl?.stops || [];
   const userStops = stops.filter((s) => !s.fixed);
   const korea = trip.regions.some((r) => /首尔|釜山|济州|庆州|江陵|韩国/.test(r)) || planned(state, trip).some((s) => s.geo === 'kakao');
+  const wishCount = (state.wishes || []).filter((w) => w.tripId === trip.id && !w.saveId).length;
 
   const move = (i, dir) => {
     // Swap the two stops' order numbers; fixed-time plans keep theirs.
     const a = userStops[i];
     const b = userStops[i + dir];
+    if (!a || !b) return;
     if (a.planOrder != null && b.planOrder != null && a.planOrder !== b.planOrder) {
       actions.setDayStops([{ id: a.id, planOrder: b.planOrder, planReason: '' }, { id: b.id, planOrder: a.planOrder, planReason: '' }]);
       return;
@@ -237,6 +391,7 @@ export default function Plan() {
   };
 
   const runAI = async () => {
+    setSettingsOpen(false);
     setBusy(true);
     try {
       const r = await orderDay(trip, day);
@@ -246,6 +401,7 @@ export default function Plan() {
   };
 
   const moreStop = stops.find((s) => s.id === moreId) || null;
+  const farOf = (s) => farFrom(set, s);
   const moveSave = state.saves.find((s) => s.id === moveId) || null;
   const openSave = state.saves.find((s) => s.id === openId) || null;
   const pointOf = (id) => {
@@ -254,6 +410,7 @@ export default function Plan() {
     const s = stops.find((x) => x.id === id);
     return s?.after || s;
   };
+  const legOpen = tl && legAt != null ? tl.legs[legAt] : null;
 
   // Real subway / bus times for this day's legs (ODsay), fetched once and cached on the phone.
   const [, setRouted] = useState(0);
@@ -264,6 +421,13 @@ export default function Plan() {
     if (pairs.length) fetchLegs(pairs).then((n) => n && setRouted((x) => x + 1));
   }, [day, legKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const hotel = set && (() => {
+    const { wokeUpAt: a, sleepAt: b } = set.bookings;
+    if (a && b && a.id !== b.id) return `${a.title} → ${b.title}`;
+    return set.start ? set.startLabel.replace(/^.*·\s*/, '') : '';
+  })();
+  const hotelBooking = set && (set.bookings.sleepAt || set.bookings.wokeUpAt);
+
   return (
     <div className="pt-3 pb-4 space-y-3">
       {state.planMissing && (
@@ -272,43 +436,13 @@ export default function Plan() {
         </div>
       )}
 
-      {/* Day pills */}
-      <div ref={pills} className="flex gap-1.5 overflow-x-auto no-scrollbar px-4">
-        <button onClick={() => pick(BOARD)} data-on={day === BOARD ? '1' : '0'}
-          className={`shrink-0 rounded-2xl border px-3 py-1.5 text-center ${day === BOARD ? 'bg-foreground text-background border-foreground' : 'bg-card border-border'}`}>
-          <p className="text-[11px] font-bold">🧩 规划板</p>
-          <p className={`text-[10px] ${day === BOARD ? 'opacity-70' : 'text-muted-foreground'}`}>按区域排</p>
-        </button>
-        <button onClick={() => pick(UNPLANNED)} data-on={day === UNPLANNED ? '1' : '0'}
-          className={`shrink-0 rounded-2xl border px-3 py-1.5 text-center ${day === UNPLANNED ? 'bg-foreground text-background border-foreground' : 'bg-card border-border'}`}>
-          <p className="text-[11px] font-bold flex items-center gap-1"><Inbox className="w-3 h-3" />待安排</p>
-          <p className={`text-[10px] ${day === UNPLANNED ? 'opacity-70' : 'text-muted-foreground'}`}>{unplanned.length} 个</p>
-        </button>
-        {days.map((d, i) => {
-          const on = d === day;
-          const n = stopsOf(state, trip, d).length;
-          const bk = bookingsForDay(state, trip, d);
-          const icons = `${bk.arrival || bk.departure ? '✈️' : ''}${bk.fixed.map((f) => (f.kind === 'flight' ? '✈️' : '🚄')).join('')}`;
-          return (
-            <button key={d} onClick={() => pick(d)} data-on={on ? '1' : '0'}
-              className={`shrink-0 rounded-2xl border px-3 py-1.5 text-center min-w-[64px] ${on ? 'bg-foreground text-background border-foreground' : d === todayISO() ? 'bg-emerald-50 border-emerald-300 dark:bg-emerald-500/10' : 'bg-card border-border'}`}>
-              <p className="text-[11px] font-bold">D{i + 1} · {md(d)}{icons && ` ${icons}`}</p>
-              <p className={`text-[10px] ${on ? 'opacity-70' : 'text-muted-foreground'}`}>{weekday(d)} · {n ? `${n} 站` : '空'}</p>
-            </button>
-          );
-        })}
-      </div>
-
-      {days.length > 0 && (
-        <div className="px-4">
-          <button onClick={() => setTripPlanOpen(true)}
-            className="w-full rounded-2xl border border-violet-300/70 dark:border-violet-500/40 bg-violet-50 dark:bg-violet-500/10 px-3 py-2.5 flex items-center gap-2 text-left">
-            <Sparkles className="w-4 h-4 text-violet-600 shrink-0" />
-            <span className="flex-1 text-sm font-bold text-violet-800 dark:text-violet-200">AI 帮我排整个旅行</span>
-            <span className="text-[11px] text-violet-700/80 dark:text-violet-300/80">攻略库 + 订单 + 必去 ›</span>
-          </button>
+      {/* 🧩 整体 / 📅 每天 */}
+      <div className="px-4">
+        <div className="grid grid-cols-2 gap-1 rounded-2xl bg-muted p-1 text-sm font-bold">
+          <button onClick={() => pick(BOARD)} className={`rounded-xl py-2 ${!isDay ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>🧩 整体</button>
+          <button onClick={() => days.length && pick(lastDay.current || days[0])} className={`rounded-xl py-2 ${isDay ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>📅 每天</button>
         </div>
-      )}
+      </div>
 
       {!days.length && (
         <div className="mx-4 rounded-2xl border border-border bg-card p-3 flex items-center gap-3 text-sm">
@@ -317,138 +451,161 @@ export default function Plan() {
         </div>
       )}
 
-      {day === BOARD ? (
-        <PlanBoard state={state} trip={trip} onOpenDay={pick} onTripPlan={() => setTripPlanOpen(true)} />
-      ) : day === UNPLANNED ? (
-        <div className="px-4 space-y-2">
-          <p className="text-xs text-muted-foreground">想去但还没决定哪天的。到攻略库点地点 →「加入行程」也会放这里。</p>
-          {!unplanned.length && <Empty emoji="🧺" title="待安排是空的" />}
-          {unplanned.map((s) => (
-            <div key={s.id} className="rounded-2xl border border-border bg-card p-3 flex items-center gap-3">
-              <button onClick={() => setOpenId(s.id)} className="flex-1 min-w-0 text-left">
-                <p className="font-bold truncate">{categoryOf(s.category).emoji} {s.title}</p>
-                <p className="text-[11px] text-muted-foreground truncate">{s.subtype || categoryOf(s.category).label} · {s.area || s.region || '—'}</p>
+      {!isDay ? (
+        <div className="space-y-2.5">
+          {days.length > 0 && (
+            <div className="px-4">
+              <button onClick={() => setTripPlanOpen(true)} className="w-full rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white px-3.5 py-3 flex items-center gap-3 text-left">
+                <Sparkles className="w-5 h-5 shrink-0" />
+                <span className="flex-1 min-w-0"><span className="block text-sm font-extrabold">AI 帮我排</span><span className="block text-[11px] opacity-85">整个旅行，或只排某几天 · 攻略库 + 订单 + 必去 + 要做</span></span>
+                <span className="shrink-0 rounded-xl bg-white text-violet-700 px-3 py-1.5 text-xs font-black">开始</span>
               </button>
-              <button onClick={() => setMoveId(s.id)} className="shrink-0 rounded-xl bg-primary/10 text-primary px-3 py-2 text-xs font-bold">排到哪天</button>
             </div>
-          ))}
+          )}
+          <PlanBoard state={state} trip={trip} onOpenDay={pick} />
+          {unplanned.length > 0 && (
+            <div className="px-4">
+              <div className="rounded-2xl border border-border bg-card">
+                <button onClick={() => setPoolOpen(!poolOpen)} className="w-full px-3 py-2.5 flex items-center gap-2 text-left">
+                  <Inbox className="w-4 h-4 text-muted-foreground" />
+                  <span className="flex-1 text-sm font-bold">待安排的地点 {unplanned.length}</span>
+                  <span className="text-xs text-muted-foreground">{poolOpen ? '收起' : '展开'}</span>
+                </button>
+                {poolOpen && (
+                  <div className="border-t border-border divide-y divide-border">
+                    {unplanned.map((s) => (
+                      <div key={s.id} className="px-3 py-2 flex items-center gap-3">
+                        <button onClick={() => setOpenId(s.id)} className="flex-1 min-w-0 text-left">
+                          <p className="text-sm font-bold truncate">{categoryOf(s.category).emoji} {s.title}</p>
+                          <p className="text-[11px] text-muted-foreground truncate">{s.subtype || categoryOf(s.category).label} · {s.area || s.region || '—'}</p>
+                        </button>
+                        <button onClick={() => setMoveId(s.id)} className="shrink-0 rounded-xl bg-primary/10 text-primary px-3 py-1.5 text-xs font-bold">排到哪天</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
-        <div className="px-4 space-y-3">
-          {/* Tonight's hotel, from 订单 */}
-          {(set.bookings.sleepAt || set.bookings.wokeUpAt) && (() => {
-            const { wokeUpAt: a, sleepAt: b } = set.bookings;
-            const move = a && b && a.id !== b.id;
-            const h = b || a;
-            const n = (h.attachments || []).length;
-            return (
-              <button onClick={() => setBookingView(h.id)} className="w-full text-left rounded-2xl border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 px-3 py-2.5">
-                <p className="text-[11px] font-bold text-violet-700 dark:text-violet-300">🏨 来自订单</p>
-                <p className="text-sm font-extrabold leading-snug">{move ? `退房 ${a.title} → 入住 ${b.title}` : b ? `今晚住：${b.title}` : `今天退房：${a.title}`}</p>
-                <p className="text-[11px] text-violet-700/80 dark:text-violet-300/80 font-semibold mt-0.5">{n ? `📎 看订房 QR / 订单（${n}）` : '看订单 ›'}</p>
-              </button>
-            );
-          })()}
-
-          {/* Day settings */}
-          <button onClick={() => setSettingsOpen(true)} className="w-full rounded-2xl border border-border bg-card p-3 flex items-center gap-3 text-left">
-            <Settings2 className="w-4 h-4 text-muted-foreground shrink-0" />
-            <div className="flex-1 min-w-0 text-xs">
-              <p className="font-bold text-sm truncate">{set.start ? `🏠 ${set.startLabel}` : '先设定从哪里出发（酒店）'}{set.startSource === 'booking' && <span className="ml-1 text-[10px] font-bold text-violet-600">订单</span>}</p>
-              {set.end && set.endSource !== 'back' && <p className="text-muted-foreground truncate">→ 🏁 {set.endLabel}</p>}
-              <p className="text-muted-foreground truncate">{set.startTime} 出门 → {set.endTime} 前结束 · 午餐 {set.lunch.split('-')[0]} · 晚餐 {set.dinner.split('-')[0]}</p>
-            </div>
-            <span className="text-xs font-bold text-primary shrink-0">改</span>
-          </button>
-
-          {(set.bookings.arrival || set.bookings.departure) && (
-            <div className="rounded-2xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/30 px-3 py-2 text-xs space-y-0.5">
-              {set.bookings.arrival && <p>✈️ <b>{set.bookings.arrival.number}</b> {set.bookings.arrival.endTime} 落地，出关后约 {set.bookings.startTime} 开始</p>}
-              {set.bookings.departure && <p>✈️ <b>{set.bookings.departure.number}</b> {set.bookings.departure.startTime} 起飞 → <b>{set.bookings.endTime}</b> 前到机场（提早 3 小时）{set.leaveBy && <> → 到机场约 {set.toAirport} 分，<b>最晚 {set.leaveBy} 出门</b></>}</p>}
-            </div>
-          )}
-
-          {/* AI */}
-          <div className="rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-600 text-white p-3">
-            <div className="flex items-center gap-3">
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-extrabold">AI 帮我排</p>
-                <p className="text-[11px] opacity-90">按距离、用餐时间和贴文写的营业时间排顺序，估每站待多久</p>
-              </div>
-              <button onClick={runAI} disabled={busy || userStops.length < 2}
-                className="shrink-0 rounded-xl bg-white text-violet-700 px-3 py-2 text-xs font-black flex items-center gap-1 disabled:opacity-60">
-                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                {busy ? '排序中…' : set.plannedAt ? '重新排' : '开始排'}
-              </button>
-            </div>
-            {userStops.length < 2 && <p className="text-[11px] mt-2 opacity-90">这天加 2 个以上地点就可以排</p>}
-            {set.bookings.fixed.length > 0 && userStops.length >= 2 && <p className="text-[11px] mt-2 opacity-90">会避开订单的 {set.bookings.fixed.map((f) => f.fixed).join('、')}，前后分开排</p>}
-            {set.summary && userStops.length >= 2 && <p className="text-xs mt-2 bg-white/15 rounded-xl px-3 py-2 whitespace-pre-line">{set.summary}</p>}
+        <>
+          {/* Day pills */}
+          <div ref={pills} className="flex gap-1.5 overflow-x-auto no-scrollbar px-4">
+            {days.map((d, i) => {
+              const on = d === day;
+              const n = stopsOf(state, trip, d).length;
+              const bk = bookingsForDay(state, trip, d);
+              const icons = `${bk.arrival || bk.departure ? '✈️' : ''}${bk.fixed.map((f) => (f.kind === 'flight' ? '✈️' : '🚄')).join('')}`;
+              return (
+                <button key={d} onClick={() => pick(d)} data-on={on ? '1' : '0'}
+                  className={`shrink-0 rounded-2xl border px-3 py-1.5 text-center min-w-[64px] ${on ? 'bg-foreground text-background border-foreground' : d === todayISO() ? 'bg-emerald-50 border-emerald-300 dark:bg-emerald-500/10' : 'bg-card border-border'}`}>
+                  <p className="text-[11px] font-bold">D{i + 1} · {md(d)}{icons && ` ${icons}`}</p>
+                  <p className={`text-[10px] ${on ? 'opacity-70' : 'text-muted-foreground'}`}>{weekday(d)} · {n ? `${n} 站` : '空'}</p>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Timeline */}
-          {stops.length > 0 || set.bookings.departure || set.bookings.arrival ? (
-            <div className="space-y-0">
-              {[...set.bookings.connections.filter((c) => c !== set.bookings.departure && set.bookings.arrival && `${c.startDate}${c.startTime}` < `${set.bookings.arrival.startDate}${set.bookings.arrival.startTime}`), ...(set.bookings.arrival ? [set.bookings.arrival] : [])]
-                .map((f) => <FlightRow key={f.id} f={f} />)}
-              <EndPoint icon={Home} name={set.start ? set.startLabel : '出发点（还没设定）'} time={set.startTime} sub={set.leaveBy ? `最晚 ${set.leaveBy} 出门` : '出门'} />
-              {stops.map((s, i) => {
-                const j = userStops.indexOf(s);
-                return (
-                  <React.Fragment key={s.id}>
-                    <Leg leg={tl.legs[i]} from={pointOf(tl.legs[i].from)} to={s} />
-                    {s.fixed ? <FixedCard s={s} onMore={s.kind === 'event' ? () => setMoreId(s.id) : s.bookingId ? () => setBookingView(s.bookingId) : undefined} /> : (
-                      <StopCard s={s} i={j} n={userStops.length} state={state} trip={trip}
-                        onMove={(dir) => move(j, dir)} onMore={() => setMoreId(s.id)} onOpen={() => setOpenId(s.id)} />
-                    )}
-                  </React.Fragment>
-                );
-              })}
-              {set.end && tl.legs[stops.length] && (
-                <>
-                  <Leg leg={tl.legs[stops.length]} from={pointOf(tl.legs[stops.length].from)} to={set.end} />
-                  <EndPoint icon={set.endSource === 'back' ? Home : Flag} name={set.endSource === 'back' ? set.end.name : set.endLabel} time={tl.endTime} sub={set.bookings.departure ? `要在 ${set.endTime} 前到` : '结束'} />
-                </>
-              )}
-              {set.bookings.departure && [set.bookings.departure, ...set.bookings.connections.filter((c) => `${c.startDate}${c.startTime}` >= `${set.bookings.departure.startDate}${set.bookings.departure.startTime}`)]
-                .map((f, i) => <FlightRow key={f.id} f={f} sub={i ? '转机' : '回程'} />)}
-              <p className="text-[11px] text-muted-foreground pt-3 text-center">
-                步行 {fmtMin(tl.walkMin)} · 搭车 {fmtMin(tl.transitMin)} · 大约 {tl.endTime} 结束{tl.legs.some((l) => l.mode === 'transit' && !l.real) ? '（部分交通时间按直线距离估算）' : ''}
+          <div className="px-4 space-y-3">
+            {/* One line: hotel · times · ⚙ (settings, AI 重排 inside) */}
+            <button onClick={() => setSettingsOpen(true)} className="w-full rounded-2xl border border-border bg-card px-3 py-2.5 flex items-center gap-2.5 text-left">
+              <span className="text-base">🏨</span>
+              <span className="flex-1 min-w-0">
+                <span className={`block text-sm font-bold truncate ${hotel ? '' : 'text-muted-foreground'}`}>{hotel || '先设定从哪里出发（酒店）'}</span>
+                <span className="block text-[11px] text-muted-foreground truncate">
+                  {set.startTime} 出门 · {set.endTime} 前{set.endSource === 'back' ? '回' : '结束'}
+                  {set.bookings.arrival ? ` · ✈️ ${set.bookings.arrival.endTime} 落地` : ''}
+                  {set.bookings.departure ? ` · ✈️ ${set.bookings.departure.startTime} 起飞` : ''}
+                </span>
+              </span>
+              {busy ? <Loader2 className="w-4 h-4 animate-spin text-violet-600" /> : <Settings2 className="w-4 h-4 text-muted-foreground shrink-0" />}
+            </button>
+
+            {/* Timeline */}
+            {stops.length > 0 || set.bookings.departure || set.bookings.arrival ? (
+              <div className="space-y-0">
+                {[...set.bookings.connections.filter((c) => c !== set.bookings.departure && set.bookings.arrival && `${c.startDate}${c.startTime}` < `${set.bookings.arrival.startDate}${set.bookings.arrival.startTime}`), ...(set.bookings.arrival ? [set.bookings.arrival] : [])]
+                  .map((f) => <FlightRow key={f.id} f={f} />)}
+                <EndPoint icon={Home} name={set.start ? '出门' : '出发点（还没设定）'} time={set.startTime} sub={set.leaveBy ? `最晚 ${set.leaveBy} 出门` : ''} />
+                {stops.map((s, i) => {
+                  const j = userStops.indexOf(s);
+                  const warn = warningsOf(s, farOf(s));
+                  return (
+                    <React.Fragment key={s.id}>
+                      <Leg leg={tl.legs[i]} onOpen={() => setLegAt(i)} />
+                      {s.fixed ? <FixedCard s={s} warn={warn} onOpen={s.kind === 'event' ? () => setMoreId(s.id) : s.bookingId ? () => setBookingView(s.bookingId) : undefined} />
+                        : <StopCard s={s} i={j} warn={warn} onOpen={() => setMoreId(s.id)} />}
+                    </React.Fragment>
+                  );
+                })}
+                {set.end && tl.legs[stops.length] && (
+                  <>
+                    <Leg leg={tl.legs[stops.length]} onOpen={() => setLegAt(stops.length)} />
+                    <EndPoint icon={set.endSource === 'back' ? Home : Flag} name={set.endSource === 'back' ? '回酒店' : set.endLabel} time={tl.endTime} sub={set.bookings.departure ? `要在 ${set.endTime} 前到` : ''} />
+                  </>
+                )}
+                {set.bookings.departure && [set.bookings.departure, ...set.bookings.connections.filter((c) => `${c.startDate}${c.startTime}` >= `${set.bookings.departure.startDate}${set.bookings.departure.startTime}`)]
+                  .map((f, i) => <FlightRow key={f.id} f={f} sub={i ? '转机' : '回程'} />)}
+                {tl.late && (
+                  <p className="mt-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs px-3 py-2 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />大约 {tl.endTime} 才结束，比 {set.endTime} 晚：可以把一两站换到别天
+                  </p>
+                )}
+              </div>
+            ) : (
+              <Empty emoji="🗺️" title="这天还没有地点">
+                <p>按下面「＋ 加」，或到 🧩 整体 让 AI 帮你排。</p>
+              </Empty>
+            )}
+
+            <button onClick={() => setAddOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-primary/50 py-3 text-sm font-bold text-primary flex items-center justify-center gap-1.5">
+              <Plus className="w-4 h-4" /> 加
+            </button>
+            {stops.length > 0 && (
+              <p className="text-[11px] text-muted-foreground text-center">
+                步行 {fmtMin(tl.walkMin)} · 搭车 {fmtMin(tl.transitMin)}{tl.legs.some((l) => l.mode === 'transit' && !l.real) ? ' · 部分交通按距离估算' : ''}
               </p>
-              {tl.late && (
-                <p className="mt-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs px-3 py-2 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />比 {set.endTime} 晚，可以把一两站移到别天
-                </p>
-              )}
+            )}
+          </div>
+
+          <DaySettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} trip={trip} day={day} settings={set} korea={korea}>
+            {hotelBooking && (
+              <button onClick={() => { setSettingsOpen(false); setBookingView(hotelBooking.id); }} className="w-full rounded-xl border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 px-3 py-2 text-left text-xs font-bold text-violet-800 dark:text-violet-200">
+                🏨 {hotelBooking.title} · {(hotelBooking.attachments || []).length ? `看订房 QR / 订单（${hotelBooking.attachments.length}）` : '看订单'} ›
+              </button>
+            )}
+            <div className="rounded-2xl border-[1.5px] border-violet-300 bg-violet-50 dark:bg-violet-500/10 p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-extrabold text-violet-800 dark:text-violet-200">✨ 让 AI 重排这天</p>
+                  <p className="text-[11px] text-violet-700/80 dark:text-violet-300/80">看营业时间、贴文写的（🌙 晚上 / 🌅 早上）、用餐时间，重排顺序、估每站待多久。固定时间的不会动。</p>
+                </div>
+                <button onClick={runAI} disabled={busy || userStops.length < 2} className="shrink-0 rounded-xl bg-violet-600 text-white px-3 py-2 text-xs font-black flex items-center gap-1 disabled:opacity-40">
+                  {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}{set.plannedAt ? '重排' : '排'}
+                </button>
+              </div>
+              {userStops.length < 2 && <p className="text-[11px] text-muted-foreground">这天有 2 个以上地点才需要排</p>}
+              {set.summary && <p className="text-[11px] text-violet-800 dark:text-violet-200 bg-white/60 dark:bg-white/5 rounded-lg px-2.5 py-1.5 whitespace-pre-line">上次 AI 排的说明：{set.summary}</p>}
             </div>
-          ) : (
-            <Empty emoji="🗺️" title="这天还没有地点">
-              <p>从攻略库挑想去的地方，再让 AI 排顺序。</p>
-            </Empty>
-          )}
-
-          <DayBackups state={state} trip={trip} day={day} stops={userStops} />
-
-          <button onClick={() => setOwnOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-primary/50 py-3 text-sm font-bold text-primary flex items-center justify-center gap-1.5">
-            <Plus className="w-4 h-4" /> 自己加一个行程（门票、预约、想做的事）
-          </button>
-          <button onClick={() => setAddOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-border py-3 text-sm font-bold text-muted-foreground flex items-center justify-center gap-1.5">
-            <Plus className="w-4 h-4" /> 从攻略库加地点{unplanned.length ? `（待安排 ${unplanned.length}）` : ''}
-          </button>
-        </div>
-      )}
-
-      {isDay && (
-        <>
-          <DaySettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} trip={trip} day={day} settings={set} korea={korea} />
+          </DaySettingsSheet>
+          <AddMenu open={addOpen} onClose={() => setAddOpen(false)} day={day} unplanned={unplanned.length} wishCount={wishCount}
+            onLibrary={() => { setAddOpen(false); setLibOpen(true); }} onOwn={() => { setAddOpen(false); setOwnOpen(true); }}
+            onWishes={() => navigate(`/t/${trip.id}/library/shop?seg=do`)}
+            backups={<DayBackups state={state} trip={trip} day={day} stops={userStops} bare />} />
           <AddPlanItemSheet open={ownOpen} onClose={() => setOwnOpen(false)} trip={trip} day={day} dayLabel={md(day)} korea={korea} />
-          <AddStopsSheet open={addOpen} onClose={() => setAddOpen(false)} trip={trip} day={day} from={set.start} />
+          <AddStopsSheet open={libOpen} onClose={() => setLibOpen(false)} trip={trip} day={day} from={set.start} />
+          <LegSheet leg={legOpen} from={legOpen && pointOf(legOpen.from)} to={legOpen && (legOpen.to === 'end' ? set.end : stops.find((x) => x.id === legOpen.to))} trip={trip} set={set} onClose={() => setLegAt(null)} />
         </>
       )}
+
       <TripPlanSheet open={tripPlanOpen} onClose={() => setTripPlanOpen(false)} trip={trip} />
       <BookingDetail booking={bookingView ? state.bookings.find((b) => b.id === bookingView) : null} trip={trip} onClose={() => setBookingView(null)}
         onEdit={() => { setBookingView(null); toast('到「总览 → 出行基本资料」编辑订单'); }} />
-      <StopSheet stop={moreStop} onClose={() => setMoreId(null)} onMoveDay={() => { setMoveId(moreId); setMoreId(null); }} />
+      <StopSheet stop={moreStop} onClose={() => setMoreId(null)} onMoveDay={() => { setMoveId(moreId); setMoreId(null); }}
+        onOpenInfo={() => { setOpenId(moreId); setMoreId(null); }} set={set} korea={korea}
+        order={moreStop && !moreStop.fixed ? { i: userStops.indexOf(moreStop), n: userStops.length } : null}
+        onMove={(dir) => move(userStops.indexOf(moreStop), dir)} />
       <AddToPlanSheet save={moveSave} trip={trip} onClose={() => setMoveId(null)} />
       <SaveSheet save={openSave} onClose={() => setOpenId(null)} trip={trip} />
     </div>
