@@ -163,7 +163,7 @@ function FixedCard({ s, onMore, far }) {
         <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 tabular-nums">{s.time}{s.endTime ? ` → ${s.endTime}` : ''} · {mine ? '固定时间 · 点一下可以改' : '订单（固定）'}</p>
         <p className="font-bold leading-snug">{s.title}</p>
         {s.seats && <p className="text-[11px] text-muted-foreground mt-0.5">{s.seats}</p>}
-        {s.late && <p className="text-[11px] font-bold text-destructive mt-1">⚠️ 可能赶不上：要提早 {s.ready} 分钟到，前面少排一站</p>}
+        {s.late && <p className="text-[11px] font-bold text-destructive mt-1">{mine || !s.ready ? `⚠️ 按现在的交通，赶不上 ${s.time}：前面少排一站，或换个交通方式` : `⚠️ 可能赶不上：要提早 ${s.ready} 分钟到，前面少排一站`}</p>}
         {mine && <FarWarning far={far} />}
       </div>
     </div>
