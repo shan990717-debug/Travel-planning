@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { Sparkles, Loader2, Plus, ChevronUp, ChevronDown, Home, Flag, Settings2, Check, AlertTriangle, Inbox } from 'lucide-react';
 import { toast } from 'sonner';
+import { DndContext, closestCenter, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, useSortable, arrayMove, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { actions } from '../lib/store';
 import { orderDay } from '../lib/autoPlan';
 import TripPlanSheet from '../components/TripPlanSheet';
@@ -13,6 +16,7 @@ import { todayISO, md, weekday } from '../lib/dates';
 import { categoryOf, isAiPick, timeHint, TIME_HINT, AI_BADGE, NIGHT_BADGE, linkOf } from '../lib/parse';
 import { hasCoords, km, fmtKm, mapLinks } from '../lib/geo';
 import AnchorSheet from '../components/AnchorSheet';
+import { wishType } from '../lib/wishes';
 import { Sheet, Chip, Field, Empty, inputCls } from '../components/ui';
 import DaySettingsSheet from '../components/DaySettingsSheet';
 import AddStopsSheet from '../components/AddStopsSheet';
@@ -161,14 +165,14 @@ function StopCard({ s, i, onOpen, warn }) {
 }
 
 /** A fixed plan: your own (📌, opens the stop sheet) or a booked train / flight (opens the booking). */
-function FixedCard({ s, onOpen, warn }) {
+function FixedCard({ s, onOpen, warn, booked }) {
   const mine = s.kind === 'event';
   return (
     <div className="flex gap-3 items-start">
-      <span className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-500/20 flex items-center justify-center shrink-0 text-base">{mine ? '📌' : s.kind === 'flight' ? '✈️' : '🚄'}</span>
+      <span className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-500/20 flex items-center justify-center shrink-0 text-base">{mine ? (booked || categoryOf(s.category).emoji) : s.kind === 'flight' ? '✈️' : '🚄'}</span>
       <div onClick={onOpen} role={onOpen ? 'button' : undefined} className="flex-1 min-w-0 rounded-2xl border-[1.5px] border-orange-300 bg-orange-50 dark:bg-orange-500/10 px-3 py-2.5 relative">
         {mine && warn.length > 0 && <span className="absolute top-2 right-2 rounded-full bg-destructive/10 text-destructive text-[11px] font-black px-1.5" aria-label="要注意">⚠️</span>}
-        <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 tabular-nums">{s.time}{s.endTime ? ` → ${s.endTime}` : ''} · {mine ? '固定' : '订单'}</p>
+        <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 tabular-nums">{s.time}{s.endTime ? ` → ${s.endTime}` : ''} · {mine ? (booked ? '✅ 已预约' : '⏰ 固定时间') : '订单'}</p>
         <p className="font-bold leading-snug pr-6">{s.title}</p>
         {s.seats && <p className="text-[11px] text-muted-foreground mt-0.5">{s.seats}</p>}
         {!mine && s.late && <p className="text-[11px] font-bold text-destructive mt-1">⚠️ 按现在的交通赶不上 {s.time}，前面少排一站</p>}
@@ -190,6 +194,18 @@ function FlightRow({ f, sub }) {
   );
 }
 
+/** One stop (with the leg leading to it) that can be long-pressed and dragged to a new place. Fixed ones stay put. */
+function SortRow({ id, fixed, children }) {
+  const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({ id, disabled: fixed ? { draggable: true } : false });
+  return (
+    <div ref={setNodeRef} {...attributes} {...listeners}
+      style={{ transform: CSS.Translate.toString(transform), transition, touchAction: 'manipulation', position: 'relative', zIndex: isDragging ? 20 : undefined }}
+      className={isDragging ? 'opacity-90 [&_.rounded-2xl]:shadow-xl [&_.rounded-2xl]:ring-2 [&_.rounded-2xl]:ring-primary/40' : ''}>
+      {children}
+    </div>
+  );
+}
+
 const Sec = ({ title, children, tone }) => (
   <div className={`rounded-2xl border p-3 space-y-2 ${tone || 'border-border'}`}>
     <p className="text-xs font-extrabold text-muted-foreground">{title}</p>
@@ -203,20 +219,34 @@ function StopSheet({ stop, onClose, onMoveDay, onOpenInfo, onMove, order, set, k
   const startLabel = set?.startLabel;
   const [custom, setCustom] = useState('');
   const [moving, setMoving] = useState(false);
-  useEffect(() => setCustom(''), [stop?.id]);
-  if (!stop) return <Sheet open={false} onClose={onClose} />;
-  const ft = fixedTime(stop);
+  // Time, stay, meal and name are edited here and only written on 保存.
+  const initial = (x) => (x ? { planTime: x.planTime || '', planStay: x.stay, planMeal: x.meal || '', title: x.title } : null);
+  const [draft, setDraft] = useState(() => initial(stop));
+  useEffect(() => { setCustom(''); setDraft(initial(stop)); }, [stop?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!stop || !draft) return <Sheet open={false} onClose={onClose} />;
+  const base = initial(stop);
+  const dirty = Object.keys(base).some((k) => base[k] !== draft[k]);
+  const put = (p) => setDraft((d) => ({ ...d, ...p }));
+  const save = () => {
+    const patch = Object.fromEntries(Object.keys(base).filter((k) => base[k] !== draft[k]).map((k) => [k, draft[k]]));
+    if ('title' in patch && !patch.title.trim()) delete patch.title; else if (patch.title) patch.title = patch.title.trim();
+    actions.updateSave(stop.id, patch);
+    toast.success('已保存');
+    onClose();
+  };
+  const close = () => { if (!dirty || window.confirm('还没保存，要放弃这次修改吗？')) onClose(); };
+  const ft = fixedTime({ planTime: draft.planTime });
   const mine = stop.platform === '我的安排';
   const far = farFrom(set, stop);
   const warn = warningsOf(stop, far);
   const post = linkOf(stop.url);
   const map = mapLinks(stop);
   return (
-    <Sheet open onClose={onClose} title={`${categoryOf(stop.category).emoji} 这一站`}>
+    <Sheet open onClose={close} title={`${categoryOf(stop.category).emoji} 这一站`}
+      footer={<button onClick={save} disabled={!dirty} className="w-full rounded-2xl bg-primary text-primary-foreground py-3 text-sm font-extrabold disabled:bg-muted disabled:text-muted-foreground">{dirty ? '保存' : '没有改动'}</button>}>
       <div className="space-y-3 pb-2">
         {mine ? (
-          <input defaultValue={stop.title} onBlur={(e) => e.target.value.trim() && e.target.value !== stop.title && actions.updateSave(stop.id, { title: e.target.value.trim() })}
-            className={`${inputCls} font-bold`} aria-label="名称" />
+          <input value={draft.title} onChange={(e) => put({ title: e.target.value })} className={`${inputCls} font-bold`} aria-label="名称" />
         ) : <p className="text-lg font-extrabold leading-snug">{stop.title}</p>}
 
         {warn.length > 0 && (
@@ -228,26 +258,26 @@ function StopSheet({ stop, onClose, onMoveDay, onOpenInfo, onMove, order, set, k
         <Sec title="⏰ 时间">
           <div className="flex items-center gap-2">
             <input type="time" value={ft?.time || ''} aria-label="固定时间" className={`${inputCls} w-36 tabular-nums`}
-              onChange={(e) => actions.updateSave(stop.id, { planTime: encodeFixed(e.target.value, ft?.door) })} />
-            {ft ? <button onClick={() => actions.updateSave(stop.id, { planTime: '' })} className="text-xs font-semibold text-muted-foreground">不固定</button>
+              onChange={(e) => put({ planTime: encodeFixed(e.target.value, ft?.door) })} />
+            {ft ? <button onClick={() => put({ planTime: '' })} className="text-xs font-semibold text-muted-foreground">不固定</button>
               : <span className="text-[11px] text-muted-foreground">门票、预约才设；不设就自动 {stop.time}</span>}
           </div>
           {ft && (
-            <button onClick={() => actions.updateSave(stop.id, { planTime: encodeFixed(ft.time, !ft.door) })} className="flex items-center gap-2 text-xs">
+            <button onClick={() => put({ planTime: encodeFixed(ft.time, !ft.door) })} className="flex items-center gap-2 text-xs">
               <span className={`w-4 h-4 rounded border-2 flex items-center justify-center ${ft.door ? 'bg-primary border-primary text-primary-foreground' : 'border-muted-foreground/40'}`}>{ft.door && <Check className="w-3 h-3" />}</span>
               时间已经包含来回交通（从酒店出门到回来）
             </button>
           )}
           <div className="flex flex-wrap gap-1.5 items-center">
             <span className="text-[11px] text-muted-foreground mr-0.5">待</span>
-            {[...new Set([...STAYS, ...(STAYS.includes(stop.stay) ? [] : [stop.stay])])].sort((a, b) => a - b).map((m) => <Chip key={m} active={stop.stay === m} onClick={() => actions.updateSave(stop.id, { planStay: m })} className="py-1 text-[11px]">{fmtMin(m)}</Chip>)}
+            {[...new Set([...STAYS, ...(STAYS.includes(draft.planStay) ? [] : [draft.planStay])])].sort((a, b) => a - b).map((m) => <Chip key={m} active={draft.planStay === m} onClick={() => put({ planStay: m })} className="py-1 text-[11px]">{fmtMin(m)}</Chip>)}
             <input value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="自己填"
-              onBlur={() => Number(custom) > 0 && actions.updateSave(stop.id, { planStay: Math.min(900, Math.round(Number(custom))) })}
+              onBlur={() => Number(custom) > 0 && put({ planStay: Math.min(900, Math.round(Number(custom))) })}
               className="w-16 rounded-full border border-border bg-card px-2.5 py-1 text-[11px]" aria-label="分钟" />
           </div>
           <div className="flex gap-1.5 items-center">
-            {[['', '不是正餐'], ['lunch', MEAL_LABEL.lunch], ['dinner', MEAL_LABEL.dinner]].map(([v, label]) => (
-              <Chip key={v} active={(stop.meal || '') === v} onClick={() => actions.updateSave(stop.id, { planMeal: v })} className="py-1 text-[11px]">{label}</Chip>
+            {[['', '不是正餐'], ['breakfast', MEAL_LABEL.breakfast], ['lunch', MEAL_LABEL.lunch], ['dinner', MEAL_LABEL.dinner]].map(([v, label]) => (
+              <Chip key={v} active={draft.planMeal === v} onClick={() => put({ planMeal: v })} className="py-1 text-[11px]">{label}</Chip>
             ))}
           </div>
           {order && !ft && (
@@ -390,6 +420,18 @@ export default function Plan() {
     actions.setDayStops(list.map((id, k) => ({ id, planOrder: k + 1, planReason: '' })));
   };
 
+  // Long-press (phone) or drag (mouse) a stop to a new place; fixed plans keep their time.
+  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }));
+  const onDragStart = () => navigator.vibrate?.(12);
+  const onDragEnd = ({ active, over }) => {
+    if (!over || active.id === over.id) return;
+    const ids = stops.map((x) => x.id);
+    const next = arrayMove(ids, ids.indexOf(active.id), ids.indexOf(over.id));
+    const saveIds = new Set(state.saves.map((x) => x.id));
+    actions.setDayStops(next.filter((id) => saveIds.has(id)).map((id, k) => ({ id, planOrder: k + 1, planReason: '' })));
+  };
+  const bookedIds = new Map((state.wishes || []).filter((w) => w.tripId === trip.id && w.booked && w.saveId).map((w) => [w.saveId, wishType(w.type).emoji]));
+
   const runAI = async () => {
     setSettingsOpen(false);
     setBusy(true);
@@ -528,17 +570,21 @@ export default function Plan() {
                 {[...set.bookings.connections.filter((c) => c !== set.bookings.departure && set.bookings.arrival && `${c.startDate}${c.startTime}` < `${set.bookings.arrival.startDate}${set.bookings.arrival.startTime}`), ...(set.bookings.arrival ? [set.bookings.arrival] : [])]
                   .map((f) => <FlightRow key={f.id} f={f} />)}
                 <EndPoint icon={Home} name={set.start ? '出门' : '出发点（还没设定）'} time={set.startTime} sub={set.leaveBy ? `最晚 ${set.leaveBy} 出门` : ''} />
-                {stops.map((s, i) => {
-                  const j = userStops.indexOf(s);
-                  const warn = warningsOf(s, farOf(s));
-                  return (
-                    <React.Fragment key={s.id}>
-                      <Leg leg={tl.legs[i]} onOpen={() => setLegAt(i)} />
-                      {s.fixed ? <FixedCard s={s} warn={warn} onOpen={s.kind === 'event' ? () => setMoreId(s.id) : s.bookingId ? () => setBookingView(s.bookingId) : undefined} />
-                        : <StopCard s={s} i={j} warn={warn} onOpen={() => setMoreId(s.id)} />}
-                    </React.Fragment>
-                  );
-                })}
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+                  <SortableContext items={stops.map((x) => x.id)} strategy={verticalListSortingStrategy}>
+                    {stops.map((s, i) => {
+                      const j = userStops.indexOf(s);
+                      const warn = warningsOf(s, farOf(s));
+                      return (
+                        <SortRow key={s.id} id={s.id} fixed={!!s.fixed}>
+                          <Leg leg={tl.legs[i]} onOpen={() => setLegAt(i)} />
+                          {s.fixed ? <FixedCard s={s} warn={warn} booked={bookedIds.get(s.id)} onOpen={s.kind === 'event' ? () => setMoreId(s.id) : s.bookingId ? () => setBookingView(s.bookingId) : undefined} />
+                            : <StopCard s={s} i={j} warn={warn} onOpen={() => setMoreId(s.id)} />}
+                        </SortRow>
+                      );
+                    })}
+                  </SortableContext>
+                </DndContext>
                 {set.end && tl.legs[stops.length] && (
                   <>
                     <Leg leg={tl.legs[stops.length]} onOpen={() => setLegAt(stops.length)} />
@@ -564,7 +610,7 @@ export default function Plan() {
             </button>
             {stops.length > 0 && (
               <p className="text-[11px] text-muted-foreground text-center">
-                步行 {fmtMin(tl.walkMin)} · 搭车 {fmtMin(tl.transitMin)}{tl.legs.some((l) => l.mode === 'transit' && !l.real) ? ' · 部分交通按距离估算' : ''}
+                步行 {fmtMin(tl.walkMin)} · 搭车 {fmtMin(tl.transitMin)}{tl.legs.some((l) => l.mode === 'transit' && !l.real) ? ' · 部分交通按距离估算' : ''}{userStops.length > 1 ? ' · 按住地点拖动可以换顺序' : ''}
               </p>
             )}
           </div>

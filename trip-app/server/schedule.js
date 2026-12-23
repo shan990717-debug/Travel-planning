@@ -69,7 +69,8 @@ export function defaultStay(stop) {
  * A lunch/dinner stop reached before its meal window waits for the window.
  * Returns { stops: [{ ...stop, time }], legs, endTime, walkMin, transitMin }.
  */
-export function buildTimeline({ start, end, startTime = '10:00', lunch, dinner, stops, lookup, modes = {} }) {
+export function buildTimeline({ start, end, startTime = '10:00', breakfast, lunch, dinner, stops, lookup, modes = {} }) {
+  const [breakfastStart] = windowOf(breakfast);
   const [lunchStart] = windowOf(lunch);
   const [dinnerStart] = windowOf(dinner);
   let t = toMin(startTime) ?? 600;
@@ -103,6 +104,7 @@ export function buildTimeline({ start, end, startTime = '10:00', lunch, dinner, 
       prev = s.after || s;
       return;
     }
+    if (s.meal === 'breakfast' && breakfastStart != null && t < breakfastStart) t = breakfastStart;
     if (s.meal === 'lunch' && lunchStart != null && t < lunchStart) t = lunchStart;
     if (s.meal === 'dinner' && dinnerStart != null && t < dinnerStart) t = dinnerStart;
     out.push({ ...s, time: toHHMM(t) });

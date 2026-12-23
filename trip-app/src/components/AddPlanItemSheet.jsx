@@ -77,7 +77,7 @@ export default function AddPlanItemSheet({ open, onClose, trip, day, dayLabel, k
           </Field>
         </div>
       </Sheet>
-      <AnchorSheet open={picking} onClose={() => setPicking(false)} korea={korea} title="在哪里？" meHint="用现在的位置"
+      <AnchorSheet open={picking} onClose={() => setPicking(false)} korea={korea} trip={trip} title="在哪里？" meHint="用现在的位置"
         onPick={(p) => { setPlace({ name: p.name, address: p.address || '', lat: p.lat, lng: p.lng }); if (!title.trim()) setTitle(p.name); }} />
     </>
   );
