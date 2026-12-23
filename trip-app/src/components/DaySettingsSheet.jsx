@@ -12,7 +12,7 @@ const SOURCE = { booking: '来自订单', prev: '沿用前一天的出发点', m
  * actually changes is saved for the day, so points that come from 订单 keep
  * following the bookings.
  */
-export default function DaySettingsSheet({ open, onClose, trip, day, settings, korea }) {
+export default function DaySettingsSheet({ open, onClose, trip, day, settings, korea, children }) {
   const init = () => ({
     start: settings.start, startManual: settings.startSource === 'manual',
     end: settings.endSource === 'manual' ? settings.end : null, endMode: settings.endSource === 'manual' ? 'other' : settings.endSource === 'none' ? 'none' : 'auto',
@@ -45,8 +45,9 @@ export default function DaySettingsSheet({ open, onClose, trip, day, settings, k
 
   return (
     <>
-      <Sheet open onClose={onClose} title="这天的设定" footer={<PrimaryButton onClick={save}>好了</PrimaryButton>}>
+      <Sheet open onClose={onClose} title="⚙ 这天" footer={<PrimaryButton onClick={save}>好了</PrimaryButton>}>
         <div className="space-y-4">
+          {children}
           <Field label="从哪里出发（通常是酒店）" hint={!d.startManual ? SOURCE[settings.startSource] : ''}>
             <button onClick={() => setPicking('start')} className={placeBtn}>
               <Home className="w-4 h-4 text-primary shrink-0" />

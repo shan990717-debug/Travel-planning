@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Sparkles } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { actions, ofTrip } from '../lib/store';
 import { areasOf, CAT_META, catKey } from '../lib/areas';
@@ -12,9 +12,9 @@ import { AreaToDaySheet, AreaPickSheet, tripHotel } from './AreaSheets';
 /**
  * 规划板: plan the trip an area at a time. On top, the areas not on any day
  * yet; below, each day with the areas it covers. Tap an area → choose a day;
- * ＋ 区域 on a day → choose an area. Then 「AI 帮我排」 orders each day.
+ * ＋ 区域 on a day → choose an area. 「✨ AI 帮我排」 sits above it on the plan page.
  */
-export default function PlanBoard({ state, trip, onOpenDay, onTripPlan }) {
+export default function PlanBoard({ state, trip, onOpenDay }) {
   const hotel = tripHotel(state, trip);
   const areas = useMemo(() => areasOf(state, trip, { hotel }), [state.saves, state.bookings, trip]); // eslint-disable-line react-hooks/exhaustive-deps
   const [toDay, setToDay] = useState(null);
@@ -71,9 +71,6 @@ export default function PlanBoard({ state, trip, onOpenDay, onTripPlan }) {
       })}
       {!days.length && <p className="text-sm text-muted-foreground text-center py-4">旅行还没设定日期，设好就能按天排。</p>}
 
-      <button onClick={onTripPlan} className="w-full rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white py-3 text-sm font-extrabold flex items-center justify-center gap-1.5">
-        <Sparkles className="w-4 h-4" /> AI 帮我分区排满
-      </button>
       <AreaToDaySheet area={toDay} trip={trip} onClose={() => setToDay(null)} />
       <AreaPickSheet day={pickFor} trip={trip} onClose={() => setPickFor(null)} />
     </div>
@@ -84,7 +81,7 @@ export default function PlanBoard({ state, trip, onOpenDay, onTripPlan }) {
  * 这区还可以去: collected places near today's stops (≈1.5 km) that aren't on
  * this day, by 美食 / 景点 / 购物 — backups for a change of plan.
  */
-export function DayBackups({ state, trip, day, stops }) {
+export function DayBackups({ state, trip, day, stops, bare = false }) {
   const anchors = stops.filter(hasCoords);
   const list = useMemo(() => {
     if (!anchors.length) return [];
@@ -104,8 +101,8 @@ export function DayBackups({ state, trip, day, stops }) {
   const cur = groups.find((g) => g.k === tab) || groups[0];
   if (!groups.length) return null;
   return (
-    <div className="rounded-2xl border border-border bg-card p-3">
-      <div className="flex items-center"><p className="text-sm font-extrabold">📍 这区还可以去（备选）</p><span className="ml-auto text-[11px] text-muted-foreground">附近、没排进今天的</span></div>
+    <div className={bare ? '' : 'rounded-2xl border border-border bg-card p-3'}>
+      {!bare && <div className="flex items-center"><p className="text-sm font-extrabold">📍 这区还可以去（备选）</p><span className="ml-auto text-[11px] text-muted-foreground">附近、没排进今天的</span></div>}
       <div className="flex gap-1.5 mt-2 overflow-x-auto no-scrollbar">
         {groups.map((g) => (
           <button key={g.k} onClick={() => setTab(g.k)} className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${cur.k === g.k ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground'}`}>{CAT_META[g.k].emoji} {CAT_META[g.k].label} {g.items.length}</button>

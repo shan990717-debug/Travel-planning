@@ -195,9 +195,9 @@ export async function applyTripPlan(trip, plan, mode, onProgress) {
         platform: x.fromRef ? '参考攻略' : 'AI 推荐', url: '', verdict: 'recommend', ai: true, unsure: false,
       }]);
       const saved = ofTrip(getState().saves, trip).find((s) => norm(s.title) === norm(p.name));
-      if (saved) actions.addToPlan(saved.id, d.day);
+      if (saved) actions.addToPlan(saved.id, d.day, { route: false });
     } else {
-      actions.addToPlan(x.id, d.day);
+      actions.addToPlan(x.id, d.day, { route: false });
     }
   }));
   const todos = (plan.todos || []).filter((t) => t.on);
