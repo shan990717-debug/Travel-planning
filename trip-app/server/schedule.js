@@ -20,11 +20,24 @@ export function km(a, b) {
   return 2 * R * Math.asin(Math.sqrt(s));
 }
 
-/** { km, minutes, mode: 'walk' | 'transit' | 'unknown' } */
-export function travel(a, b) {
+/** Taxi in a Korean city: ~25 km/h in town, faster on the highway; fare ≈ ₩4,800 + ₩760/km. */
+export function taxi(d) {
+  const road = d * 1.3;
+  const minutes = Math.max(5, Math.round(5 + (road > 20 ? 20 / 25 * 60 + ((road - 20) / 60) * 60 : (road / 25) * 60)));
+  const fare = Math.round((4800 + Math.max(0, road - 1.6) * 760) / 100) * 100;
+  return { minutes, fare };
+}
+
+/**
+ * { km, minutes, mode: 'walk' | 'transit' | 'taxi' | 'unknown' }
+ * want: the way the user chose for this leg ('walk' | 'transit' | 'taxi'); otherwise by distance.
+ */
+export function travel(a, b, want) {
   const d = km(a, b);
-  if (d == null) return { km: null, minutes: a?.estMin || b?.estMin || 20, mode: 'unknown' };
-  if (d <= 1.2) return { km: d, minutes: Math.max(2, Math.round((d * 1.3 * 60) / 4.5)), mode: 'walk' };
+  if (d == null) return { km: null, minutes: a?.estMin || b?.estMin || 20, mode: want === 'taxi' ? 'taxi' : 'unknown' };
+  if (want === 'taxi') return { km: d, ...taxi(d), mode: 'taxi' };
+  if (want === 'walk') return { km: d, minutes: Math.max(2, Math.round((d * 1.3 * 60) / 4.5)), mode: 'walk' };
+  if (d <= 1.2 && want !== 'transit') return { km: d, minutes: Math.max(2, Math.round((d * 1.3 * 60) / 4.5)), mode: 'walk' };
   // Airport express / limousine bus are much faster than city transit over long distances.
   if ((a?.airport || b?.airport) && d > 10) return { km: d, minutes: Math.round(20 + d), mode: 'transit' };
   return { km: d, minutes: Math.round(10 + d * 1.3 * 2.2), mode: 'transit' };
@@ -56,7 +69,7 @@ export function defaultStay(stop) {
  * A lunch/dinner stop reached before its meal window waits for the window.
  * Returns { stops: [{ ...stop, time }], legs, endTime, walkMin, transitMin }.
  */
-export function buildTimeline({ start, end, startTime = '10:00', lunch, dinner, stops, lookup }) {
+export function buildTimeline({ start, end, startTime = '10:00', lunch, dinner, stops, lookup, modes = {} }) {
   const [lunchStart] = windowOf(lunch);
   const [dinnerStart] = windowOf(dinner);
   let t = toMin(startTime) ?? 600;
@@ -68,10 +81,12 @@ export function buildTimeline({ start, end, startTime = '10:00', lunch, dinner, 
   const addLeg = (from, to, fromId, toId) => {
     // noLeg: a plan whose time already includes getting there (e.g. a ski day trip from the hotel).
     // lookup: real public-transport times (ODsay) when the app has them; otherwise the estimate.
-    const est = to?.noLeg ? { km: null, minutes: 0, mode: 'none' } : travel(from, to);
+    // modes: the way the user picked for a leg, keyed 'fromId>toId'.
+    const want = modes[`${fromId}>${toId}`] || '';
+    const est = to?.noLeg ? { km: null, minutes: 0, mode: 'none' } : travel(from, to, want);
     const real = est.mode === 'transit' && lookup ? lookup(from, to) : null;
     const tr = real ? { ...est, ...real } : est;
-    legs.push({ from: fromId, to: toId, km: tr.km == null ? null : Math.round(tr.km * 10) / 10, minutes: tr.minutes, mode: tr.mode, route: tr.route || null, fare: tr.fare || null, real: !!real });
+    legs.push({ from: fromId, to: toId, km: tr.km == null ? null : Math.round(tr.km * 10) / 10, minutes: tr.minutes, mode: tr.mode, route: tr.route || null, fare: tr.fare || null, real: !!real, chosen: want });
     if (tr.mode === 'walk') walkMin += tr.minutes; else if (tr.mode !== 'none') transitMin += tr.minutes;
     return tr.minutes;
   };

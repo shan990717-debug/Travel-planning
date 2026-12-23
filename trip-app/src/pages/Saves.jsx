@@ -4,7 +4,7 @@ import { Plus, Sparkles, Loader2, MapPin, Navigation, ChevronDown, Layers } from
 import { toast } from 'sonner';
 import { ofTrip, memberName } from '../lib/store';
 import { reanalyzeSave } from '../lib/reanalyze';
-import { CATEGORIES, categoryOf } from '../lib/parse';
+import { CATEGORIES, categoryOf, isAiPick, timeHint, TIME_HINT, AI_BADGE, NIGHT_BADGE } from '../lib/parse';
 import { UNSORTED, regionEmoji } from '../lib/regions';
 import { hasCoords, km, fmtKm, myPosition } from '../lib/geo';
 import { md } from '../lib/dates';
@@ -40,6 +40,8 @@ function PlaceCard({ s, dist, state, trip, onOpen }) {
         {s.nameLocal && s.nameLocal !== s.title && <p className="text-[11px] text-muted-foreground truncate">{s.nameLocal}</p>}
         <div className="flex items-center gap-1.5 mt-1 text-[11px] text-muted-foreground flex-wrap">
           <span className={`rounded-full px-2 py-0.5 font-semibold ${cat.color}`}>{subLabel(s)}</span>
+          {isAiPick(s) && <span className={AI_BADGE}>🤖 AI 推荐</span>}
+          {timeHint(s) && <span className={NIGHT_BADGE}>{TIME_HINT[timeHint(s)].label}</span>}
           {(s.area || s.region) && <span>📍{s.area || s.region}</span>}
           {avoid && <span className="rounded-full px-2 py-0.5 font-bold bg-destructive/10 text-destructive">👎 避雷</span>}
           {s.inPlan && <span className="rounded-full px-2 py-0.5 font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">🗓 {s.planDay ? md(s.planDay) : '待安排'}{s.visited ? ' ✓' : ''}</span>}

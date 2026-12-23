@@ -150,11 +150,14 @@ export function fixedTime(s) {
 }
 export const encodeFixed = (time, door) => (time ? `=${time}${door ? '+' : ''}` : '');
 
+/** The ways chosen for a day's legs (stored in plan_days.legs as [{ from, to, mode }]). */
+export const legModes = (set) => Object.fromEntries((set.legs || []).filter((l) => l?.mode).map((l) => [`${l.from}>${l.to}`, l.mode]));
+
 /** Times and legs for a day, in its current order (fixed trains / flights included). */
 export function timelineOf(state, trip, day) {
   const { set, zones } = zonesOf(state, trip, day);
   const stops = zones.flatMap((z) => [...z.stops, ...(z.fixed ? [z.fixed] : [])]);
-  const tl = buildTimeline({ start: set.start, end: set.end, startTime: set.startTime, lunch: set.lunch, dinner: set.dinner, stops, lookup: lookupLeg });
+  const tl = buildTimeline({ start: set.start, end: set.end, startTime: set.startTime, lunch: set.lunch, dinner: set.dinner, stops, lookup: lookupLeg, modes: legModes(set) });
   // A fixed plan the user chose to end the day late (倒数 22:00) isn't "too late".
   const lastFixed = [...tl.stops].reverse().find((x) => x.kind === 'event');
   const late = tl.stops.length > 0 && !!set.endTime && tl.endMin > toMin(set.endTime) && !(lastFixed && lastFixed.time >= set.endTime);
@@ -175,10 +178,11 @@ export function routeLinks(a, b, mode) {
   }
   const e = encodeURIComponent;
   const walk = mode === 'walk';
+  const car = mode === 'taxi';
   return {
-    naver: `nmap://route/${walk ? 'walk' : 'public'}?slat=${a.lat}&slng=${a.lng}&sname=${e(pName(a))}&dlat=${b.lat}&dlng=${b.lng}&dname=${e(pName(b))}&appname=tripaa-go.vercel.app`,
+    naver: `nmap://route/${walk ? 'walk' : car ? 'car' : 'public'}?slat=${a.lat}&slng=${a.lng}&sname=${e(pName(a))}&dlat=${b.lat}&dlng=${b.lng}&dname=${e(pName(b))}&appname=tripaa-go.vercel.app`,
     kakao: `https://map.kakao.com/link/from/${e(pName(a))},${a.lat},${a.lng}/to/${e(pName(b))},${b.lat},${b.lng}`,
-    google: `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${walk ? 'walking' : 'transit'}`,
+    google: `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${walk ? 'walking' : car ? 'driving' : 'transit'}`,
   };
 }
 

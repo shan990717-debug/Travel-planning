@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { CATEGORIES, detectPlatform } from './parse';
+import { CATEGORIES, detectPlatform, noteWithHint } from './parse';
 import { UNSORTED, REGIONS } from './regions';
 
 /*
@@ -136,8 +136,8 @@ export async function locatePlace(save, query = '') {
 }
 
 /** Search points to measure distance from (hotel, station…). */
-export async function searchPoints(query, korea) {
-  const { results } = await post('/api/locate', { mode: 'search', query, korea }, 30000);
+export async function searchPoints(query, korea, near = null) {
+  const { results } = await post('/api/locate', { mode: 'search', query, korea, near: near && Number.isFinite(near.lat) ? { lat: near.lat, lng: near.lng } : null }, 30000);
   return results || [];
 }
 
@@ -154,7 +154,7 @@ export async function planDayAI({ day, settings, stops }) {
     dinner: settings.dinner,
     stops: stops.map((s) => ({
       id: s.id, title: s.nameLocal ? `${s.title}（${s.nameLocal}）` : s.title, category: s.category, subtype: s.subtype,
-      area: s.area || s.region, note: s.note, lat: s.lat, lng: s.lng,
+      area: s.area || s.region, note: noteWithHint(s), lat: s.lat, lng: s.lng,
     })),
   }, 70000);
 }

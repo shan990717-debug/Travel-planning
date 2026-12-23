@@ -10,8 +10,9 @@ import { bookingsForDay } from '../lib/bookings';
 import { transitEnabled, fetchLegs } from '../lib/transit';
 import { tripPhase } from '../lib/tripInfo';
 import { todayISO, md, weekday } from '../lib/dates';
-import { categoryOf } from '../lib/parse';
-import { hasCoords } from '../lib/geo';
+import { categoryOf, isAiPick, timeHint, TIME_HINT, AI_BADGE, NIGHT_BADGE } from '../lib/parse';
+import { hasCoords, km, fmtKm } from '../lib/geo';
+import AnchorSheet from '../components/AnchorSheet';
 import { Sheet, Chip, Field, Empty, inputCls } from '../components/ui';
 import DaySettingsSheet from '../components/DaySettingsSheet';
 import AddStopsSheet from '../components/AddStopsSheet';
@@ -39,24 +40,42 @@ export function RouteButtons({ from, to, mode, size = 'sm' }) {
   );
 }
 
-function Leg({ leg, from, to }) {
+const LEG_MODES = [['', '自动'], ['transit', '🚇 地铁公交'], ['taxi', '🚕 打车'], ['walk', '🚶 走路']];
+
+/** Save how this leg is travelled (plan_days.legs), '' = back to automatic. */
+function setLegMode(trip, set, leg, mode) {
+  const legs = (set.legs || []).filter((l) => !(l.from === leg.from && l.to === leg.to));
+  actions.updatePlanDay(trip.id, set.day, { legs: mode ? [...legs, { from: leg.from, to: leg.to, mode }] : legs });
+}
+
+function Leg({ leg, from, to, trip, set }) {
+  const [open, setOpen] = useState(false);
   if (!leg) return null;
   if (leg.mode === 'none') return <p className="pl-[52px] py-1.5 text-[11px] text-muted-foreground">（时间已经包含来回交通）</p>;
   const walk = leg.mode === 'walk';
+  const cab = leg.mode === 'taxi';
   return (
     <div className="flex items-center gap-2 pl-[15px]">
       <div className="w-0.5 self-stretch border-l-2 border-dashed border-border" />
-      <div className="flex-1 flex items-center gap-2 py-2 pl-3">
-        <span className="text-xs text-muted-foreground flex-1">
-          {walk ? '🚶 步行' : leg.real ? '🚇' : leg.mode === 'transit' ? '🚇 搭车约' : '🚇 约'} <b className="text-foreground">{leg.minutes} 分</b>
-          {leg.real ? <>
+      <div className="flex-1 py-2 pl-3">
+      <div className="flex items-center gap-2">
+        <button onClick={() => setOpen(!open)} className="text-xs text-muted-foreground flex-1 text-left" aria-label="选交通方式">
+          {walk ? '🚶 步行' : cab ? '🚕 打车约' : leg.real ? '🚇' : leg.mode === 'transit' ? '🚇 搭车约' : '🚇 约'} <b className="text-foreground">{leg.minutes} 分</b>
+          {cab ? <>{leg.km != null && ` · ${leg.km} km`}{leg.fare ? ` · 约 ₩${leg.fare.toLocaleString()}` : ''}</> : leg.real ? <>
             {leg.route?.length > 0 && <span className="text-foreground"> · {leg.route.join(' → ')}</span>}
             {leg.fare && ` · ₩${leg.fare.toLocaleString()}`}
           </> : leg.km != null && ` · ${leg.km} km`}
           {leg.mode === 'unknown' && '（没有位置，先估 20 分）'}
           {leg.mode === 'transit' && !leg.real && transitEnabled && <span className="text-[10px]">（估算）</span>}
-        </span>
+          <span className="ml-1 text-primary font-bold">{leg.chosen ? '· 改' : '▾'}</span>
+        </button>
         <RouteButtons from={from} to={to} mode={leg.mode} />
+      </div>
+      {open && (
+        <div className="flex flex-wrap gap-1.5 mt-1.5">
+          {LEG_MODES.map(([v, l]) => <Chip key={v} active={(leg.chosen || '') === v} onClick={() => { setLegMode(trip, set, leg, v); setOpen(false); }} className="py-1 text-[11px]">{l}</Chip>)}
+        </div>
+      )}
       </div>
     </div>
   );
@@ -75,8 +94,27 @@ function EndPoint({ icon: Icon, name, time, sub }) {
   );
 }
 
-function StopCard({ s, i, n, onMove, onMore, onOpen, state, trip }) {
+/** Far from where the day starts and ends: probably a branch in another city (a chain store). */
+const FAR_KM = 40;
+const farFrom = (set, s) => {
+  if (!set || !hasCoords(s)) return null;
+  const d = [set.start, set.end].filter(hasCoords).map((p) => km(p, s));
+  return d.length ? Math.min(...d) : null;
+};
+function FarWarning({ far, onFix }) {
+  if (!(far > FAR_KM)) return null;
+  return (
+    <p className="text-[11px] font-bold text-destructive mt-1">
+      ⚠️ 离今天出发点 {fmtKm(far)}，可能定位到别的分店
+      {onFix && <span role="button" onClick={(e) => { e.stopPropagation(); onFix(); }} className="ml-1 underline">换分店</span>}
+    </p>
+  );
+}
+
+function StopCard({ s, i, n, onMove, onMore, onOpen, state, trip, far }) {
   const cat = categoryOf(s.category);
+  const hint = timeHint(s);
+  const early = hint === 'night' && s.time < '17:00';
   const by = s.addedBy && s.addedBy !== state.user?.id ? memberName(state, trip.id, s.addedBy) : '';
   return (
     <div className={`flex gap-3 items-start ${s.visited ? 'opacity-60' : ''}`}>
@@ -96,8 +134,12 @@ function StopCard({ s, i, n, onMove, onMore, onOpen, state, trip }) {
               <span>{s.subtype || cat.label}</span>
               {(s.area || s.region) && <span>📍{s.area || s.region}</span>}
               {!hasCoords(s) && <span className="text-amber-600">没有位置</span>}
+              {isAiPick(s) && <span className={AI_BADGE}>🤖 AI 推荐</span>}
+              {hint && <span className={NIGHT_BADGE}>{TIME_HINT[hint].label}</span>}
               {by && <span>· {by} 加的</span>}
             </div>
+            {early && <p className="text-[11px] font-bold text-amber-600 mt-1">🌙 这里适合晚上去，现在排在 {s.time}，可以往后挪</p>}
+            <FarWarning far={far} onFix={onMore} />
             {s.planReason && <p className="text-[11px] text-violet-700 dark:text-violet-300 mt-1">✨ {s.planReason}</p>}
           </button>
           <div className="flex flex-col -my-1 -mr-1">
@@ -112,7 +154,7 @@ function StopCard({ s, i, n, onMove, onMore, onOpen, state, trip }) {
 }
 
 /** A booked train / flight: fixed time, can't be moved. */
-function FixedCard({ s, onMore }) {
+function FixedCard({ s, onMore, far }) {
   const mine = s.kind === 'event';
   return (
     <div className="flex gap-3 items-start">
@@ -122,6 +164,7 @@ function FixedCard({ s, onMore }) {
         <p className="font-bold leading-snug">{s.title}</p>
         {s.seats && <p className="text-[11px] text-muted-foreground mt-0.5">{s.seats}</p>}
         {s.late && <p className="text-[11px] font-bold text-destructive mt-1">⚠️ 可能赶不上：要提早 {s.ready} 分钟到，前面少排一站</p>}
+        {mine && <FarWarning far={far} />}
       </div>
     </div>
   );
@@ -141,12 +184,17 @@ function FlightRow({ f, sub }) {
 }
 
 /** Stay length, meal, move to another day, remove. */
-function StopSheet({ stop, onClose, onMoveDay }) {
+function StopSheet({ stop, onClose, onMoveDay, onOpenInfo, set, korea }) {
+  const start = set?.start;
+  const startLabel = set?.startLabel;
   const [custom, setCustom] = useState('');
+  const [moving, setMoving] = useState(false);
   useEffect(() => setCustom(''), [stop?.id]);
   if (!stop) return <Sheet open={false} onClose={onClose} />;
   const ft = fixedTime(stop);
   const mine = stop.platform === '我的安排';
+  const far = farFrom(set, stop);
+  const hint = timeHint(stop);
   return (
     <Sheet open onClose={onClose} title="调整这一站">
       <div className="space-y-4 pb-2">
@@ -154,6 +202,23 @@ function StopSheet({ stop, onClose, onMoveDay }) {
           <input defaultValue={stop.title} onBlur={(e) => e.target.value.trim() && e.target.value !== stop.title && actions.updateSave(stop.id, { title: e.target.value.trim() })}
             className={`${inputCls} font-bold`} aria-label="名称" />
         ) : <p className="font-bold">{stop.title}</p>}
+        {(isAiPick(stop) || hint) && (
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {isAiPick(stop) && <span className={AI_BADGE}>🤖 AI 推荐的，不是我们收藏的</span>}
+            {hint && <span className={NIGHT_BADGE}>{TIME_HINT[hint].label}</span>}
+          </div>
+        )}
+        {stop.note && <p className="text-xs text-violet-700 dark:text-violet-300 leading-snug -mt-2">✨ {stop.note}</p>}
+
+        {/* Where: the right branch of a chain, measured from the day's start */}
+        <div className={`rounded-2xl border p-3 ${far > FAR_KM ? 'border-destructive/50 bg-destructive/5' : 'border-border'}`}>
+          <p className="text-xs font-bold">📍 {stop.address || (hasCoords(stop) ? '已定位' : '还没有位置')}</p>
+          {far != null && <p className={`text-[11px] mt-0.5 ${far > FAR_KM ? 'text-destructive font-bold' : 'text-muted-foreground'}`}>离{startLabel || '今天出发点'} {fmtKm(far)}{far > FAR_KM ? '：可能定位到别的城市的分店' : ''}</p>}
+          <div className="grid grid-cols-2 gap-2 mt-2">
+            <button onClick={() => setMoving(true)} className="rounded-xl bg-primary/10 text-primary py-2 text-xs font-bold">📍 换分店 / 改位置</button>
+            <button onClick={onOpenInfo} className="rounded-xl bg-muted py-2 text-xs font-bold">📖 攻略详情 · 原帖</button>
+          </div>
+        </div>
         <Field label="几点到（门票、预约就设固定时间）" hint={ft ? '固定时间：其他地点会排在它前后' : '不设的话，时间按顺序自动算'}>
           <div className="flex items-center gap-2">
             <input type="time" value={ft?.time || ''} aria-label="固定时间" className={`${inputCls} w-40 tabular-nums`}
@@ -188,6 +253,12 @@ function StopSheet({ stop, onClose, onMoveDay }) {
           <button onClick={() => { actions.removeFromPlan(stop.id); toast('已移出行程'); onClose(); }} className="rounded-xl border border-border py-2.5 text-sm font-semibold text-destructive">移出行程</button>
         </div>
       </div>
+      <AnchorSheet open={moving} onClose={() => setMoving(false)} korea={korea} title="换哪一家分店？" meHint="用我现在的位置"
+        near={hasCoords(start) ? start : null} nearLabel={startLabel ? startLabel.replace(/^.*·\s*/, '') : '今天出发点'} initialQuery={stop.nameLocal || stop.title}
+        onPick={(p) => {
+          actions.updateSave(stop.id, { lat: p.lat, lng: p.lng, address: p.address || p.name, geo: 'manual', placeUrl: '' });
+          toast.success(`位置改成：${p.name}`);
+        }} />
     </Sheet>
   );
 }
@@ -246,6 +317,7 @@ export default function Plan() {
   };
 
   const moreStop = stops.find((s) => s.id === moreId) || null;
+  const farOf = (s) => farFrom(set, s);
   const moveSave = state.saves.find((s) => s.id === moveId) || null;
   const openSave = state.saves.find((s) => s.id === openId) || null;
   const pointOf = (id) => {
@@ -396,9 +468,9 @@ export default function Plan() {
                 const j = userStops.indexOf(s);
                 return (
                   <React.Fragment key={s.id}>
-                    <Leg leg={tl.legs[i]} from={pointOf(tl.legs[i].from)} to={s} />
-                    {s.fixed ? <FixedCard s={s} onMore={s.kind === 'event' ? () => setMoreId(s.id) : s.bookingId ? () => setBookingView(s.bookingId) : undefined} /> : (
-                      <StopCard s={s} i={j} n={userStops.length} state={state} trip={trip}
+                    <Leg leg={tl.legs[i]} from={pointOf(tl.legs[i].from)} to={s} trip={trip} set={set} />
+                    {s.fixed ? <FixedCard s={s} far={farOf(s)} onMore={s.kind === 'event' ? () => setMoreId(s.id) : s.bookingId ? () => setBookingView(s.bookingId) : undefined} /> : (
+                      <StopCard s={s} i={j} n={userStops.length} state={state} trip={trip} far={farOf(s)}
                         onMove={(dir) => move(j, dir)} onMore={() => setMoreId(s.id)} onOpen={() => setOpenId(s.id)} />
                     )}
                   </React.Fragment>
@@ -406,7 +478,7 @@ export default function Plan() {
               })}
               {set.end && tl.legs[stops.length] && (
                 <>
-                  <Leg leg={tl.legs[stops.length]} from={pointOf(tl.legs[stops.length].from)} to={set.end} />
+                  <Leg leg={tl.legs[stops.length]} from={pointOf(tl.legs[stops.length].from)} to={set.end} trip={trip} set={set} />
                   <EndPoint icon={set.endSource === 'back' ? Home : Flag} name={set.endSource === 'back' ? set.end.name : set.endLabel} time={tl.endTime} sub={set.bookings.departure ? `要在 ${set.endTime} 前到` : '结束'} />
                 </>
               )}
@@ -448,7 +520,8 @@ export default function Plan() {
       <TripPlanSheet open={tripPlanOpen} onClose={() => setTripPlanOpen(false)} trip={trip} />
       <BookingDetail booking={bookingView ? state.bookings.find((b) => b.id === bookingView) : null} trip={trip} onClose={() => setBookingView(null)}
         onEdit={() => { setBookingView(null); toast('到「总览 → 出行基本资料」编辑订单'); }} />
-      <StopSheet stop={moreStop} onClose={() => setMoreId(null)} onMoveDay={() => { setMoveId(moreId); setMoreId(null); }} />
+      <StopSheet stop={moreStop} onClose={() => setMoreId(null)} onMoveDay={() => { setMoveId(moreId); setMoreId(null); }}
+        onOpenInfo={() => { setOpenId(moreId); setMoreId(null); }} set={set} korea={korea} />
       <AddToPlanSheet save={moveSave} trip={trip} onClose={() => setMoveId(null)} />
       <SaveSheet save={openSave} onClose={() => setOpenId(null)} trip={trip} />
     </div>

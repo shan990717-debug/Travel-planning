@@ -13,7 +13,8 @@ export default async function handler(req, res) {
   const str = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
   if (b.mode === 'search') {
     if (!str(b.query)) return res.status(400).json({ error: '没有关键字' });
-    return res.status(200).json({ results: await searchPoints(str(b.query), !!b.korea) });
+    const near = b.near && Number.isFinite(b.near.lat) && Number.isFinite(b.near.lng) ? { lat: b.near.lat, lng: b.near.lng } : null;
+    return res.status(200).json({ results: await searchPoints(str(b.query), !!b.korea, near) });
   }
   const place = await locate({
     name: str(b.name), nameLocal: str(b.nameLocal), query: str(b.query), area: str(b.area), region: str(b.region), country: str(b.country),

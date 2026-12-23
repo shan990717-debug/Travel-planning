@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { LocateFixed, Search, Loader2, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { searchPoints } from '../lib/ai';
-import { myPosition } from '../lib/geo';
+import { myPosition, km, fmtKm } from '../lib/geo';
 import { Sheet, inputCls } from './ui';
 
 const RECENT = 'tripaa_recent_points';
@@ -12,12 +12,12 @@ const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT) 
  * Where to measure 距离 from: the phone's current location, or a searched
  * point such as the hotel. Recent points are remembered on this device.
  */
-export default function AnchorSheet({ open, onClose, onPick, korea, title = '从哪里算距离？', meHint = '到了当地，找附近有什么' }) {
+export default function AnchorSheet({ open, onClose, onPick, korea, title = '从哪里算距离？', meHint = '到了当地，找附近有什么', near = null, nearLabel = '', initialQuery = '' }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [busy, setBusy] = useState('');
   const [recent, setRecent] = useState(readRecent);
-  useEffect(() => { if (open) { setResults([]); setRecent(readRecent()); } }, [open]);
+  useEffect(() => { if (open) { setResults([]); setRecent(readRecent()); setQuery(initialQuery); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (p) => {
     const next = [p, ...recent.filter((r) => r.name !== p.name)].slice(0, 5);
@@ -36,8 +36,9 @@ export default function AnchorSheet({ open, onClose, onPick, korea, title = '从
     if (!query.trim()) return;
     setBusy('search');
     try {
-      const r = await searchPoints(query.trim(), korea);
-      setResults(r);
+      const r = await searchPoints(query.trim(), korea, near);
+      // Closest to the hotel / day's start first: picks the right branch of a chain.
+      setResults(near ? r.map((p) => ({ ...p, dist: km(near, p) })).sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9)) : r);
       if (!r.length) toast('找不到这个地方，换个关键字试试（韩国的地方用韩文最准）');
     } catch (e) { toast.error(e.message); }
     setBusy('');
@@ -76,6 +77,7 @@ export default function AnchorSheet({ open, onClose, onPick, korea, title = '从
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold truncate">{p.name}</span>
                     {p.address && <span className="block text-[11px] text-muted-foreground truncate">{p.address}</span>}
+                    {p.dist != null && <span className="block text-[11px] font-semibold text-primary">离{nearLabel || '出发点'} {fmtKm(p.dist)}</span>}
                   </span>
                 </button>
               ))}

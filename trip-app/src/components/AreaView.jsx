@@ -3,7 +3,7 @@ import { ChevronDown, Plus, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { actions, ofTrip, getState } from '../lib/store';
 import { areasOf, CAT_META, catKey } from '../lib/areas';
-import { categoryOf } from '../lib/parse';
+import { categoryOf, isAiPick, timeHint } from '../lib/parse';
 import { fmtMin } from '../lib/plan';
 import { md } from '../lib/dates';
 import { Chip, Empty } from './ui';
@@ -34,7 +34,7 @@ function AreaCard({ a, open, onToggle, onDay, onMap, onOpenPlace }) {
         {shown.map((s) => (
           <button key={s.id} onClick={() => onOpenPlace(s.id)} className="w-full flex items-center gap-2 py-1.5 text-left text-[13px]">
             <span>{CAT_META[catKey(s)]?.emoji || categoryOf(s.category).emoji}</span>
-            <span className="flex-1 min-w-0 truncate font-semibold">{s.title}</span>
+            <span className="flex-1 min-w-0 truncate font-semibold">{s.title}{isAiPick(s) && <span className="ml-1 text-[10px] font-bold text-sky-600">🤖AI</span>}{timeHint(s) === 'night' && <span className="ml-1 text-[10px]">🌙</span>}</span>
             <span className="text-[11px] text-muted-foreground shrink-0">{s.inPlan && s.planDay ? `🗓 ${md(s.planDay)}` : s.area}</span>
           </button>
         ))}

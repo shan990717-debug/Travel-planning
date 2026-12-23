@@ -6,7 +6,7 @@ import { actions, getState, useTripState } from '../lib/store';
 import { addSaveAsWish, wishType } from '../lib/wishes';
 import { reanalyzeSave } from '../lib/reanalyze';
 import { locatePlace } from '../lib/ai';
-import { CATEGORIES, SUBTYPES } from '../lib/parse';
+import { CATEGORIES, SUBTYPES, isAiPick, timeHint, withTimeHint, AI_BADGE } from '../lib/parse';
 import { UNSORTED, areasOf } from '../lib/regions';
 import { hasCoords, km, fmtKm } from '../lib/geo';
 import { Sheet, Chip, Field, inputCls } from './ui';
@@ -93,7 +93,17 @@ export default function SaveSheet({ save, onClose, trip, anchor }) {
           <input value={draft.title} onChange={(e) => set({ title: e.target.value })} className={`${inputCls} font-bold text-base`} aria-label="名称" />
           <input value={draft.nameLocal || ''} onChange={(e) => set({ nameLocal: e.target.value })}
             className="mt-1.5 w-full bg-transparent px-1 text-sm text-muted-foreground outline-none" placeholder="当地名称（韩文店名，地图搜索用）" />
-          {draft.note && <p className="mt-2 text-xs text-violet-700 dark:text-violet-300 leading-snug"><b>✨</b> {draft.note}</p>}
+          {draft.note && <p className="mt-2 text-xs text-violet-700 dark:text-violet-300 leading-snug"><b>✨</b> {draft.note.replace(/^(适合晚上|适合早上|时段不限)｜/, '')}</p>}
+          {isAiPick(draft) && <p className="mt-2 text-[11px]"><span className={AI_BADGE}>🤖 AI 推荐的，不是我们自己收藏的</span></p>}
+        </div>
+
+        {/* Best time of day (read from the post; can be set by hand) — AI 排行程会照着排 */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-bold text-muted-foreground mr-1">什么时候去</span>
+          {[['none', '不限'], ['morning', '🌅 早上'], ['night', '🌙 晚上']].map(([v, l]) => {
+            const cur = timeHint(draft) || 'none';
+            return <Chip key={v} active={cur === v} onClick={() => set({ note: withTimeHint(draft.note, v) })} className="py-1 text-[11px]">{l}</Chip>;
+          })}
         </div>
 
         {/* 👍 / 👎 */}
