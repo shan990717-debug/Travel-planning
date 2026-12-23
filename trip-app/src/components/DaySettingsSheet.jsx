@@ -102,7 +102,7 @@ export default function DaySettingsSheet({ open, onClose, trip, day, settings, k
           </Field>
         </div>
       </Sheet>
-      <AnchorSheet open={!!picking} onClose={() => setPicking(null)} korea={korea}
+      <AnchorSheet open={!!picking} onClose={() => setPicking(null)} korea={korea} trip={trip}
         title={picking === 'start' ? '从哪里出发？' : '最后去哪里？'} meHint="用现在的位置"
         onPick={(p) => set(picking === 'start' ? { start: pt(p), startManual: true } : { end: pt(p), endMode: 'other' })} />
     </>

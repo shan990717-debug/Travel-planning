@@ -261,7 +261,7 @@ export default function Saves() {
 
       </>)}
       <SaveSheet save={openSave} onClose={() => setOpenId(null)} trip={trip} anchor={sort === 'distance' ? anchor : null} />
-      <AnchorSheet open={anchorOpen} onClose={() => setAnchorOpen(false)} onPick={chooseAnchor} korea={korea} />
+      <AnchorSheet open={anchorOpen} onClose={() => setAnchorOpen(false)} onPick={chooseAnchor} korea={korea} trip={trip} />
     </div>
   );
 }

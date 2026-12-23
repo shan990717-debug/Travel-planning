@@ -219,20 +219,34 @@ function StopSheet({ stop, onClose, onMoveDay, onOpenInfo, onMove, order, set, k
   const startLabel = set?.startLabel;
   const [custom, setCustom] = useState('');
   const [moving, setMoving] = useState(false);
-  useEffect(() => setCustom(''), [stop?.id]);
-  if (!stop) return <Sheet open={false} onClose={onClose} />;
-  const ft = fixedTime(stop);
+  // Time, stay, meal and name are edited here and only written on 保存.
+  const initial = (x) => (x ? { planTime: x.planTime || '', planStay: x.stay, planMeal: x.meal || '', title: x.title } : null);
+  const [draft, setDraft] = useState(() => initial(stop));
+  useEffect(() => { setCustom(''); setDraft(initial(stop)); }, [stop?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!stop || !draft) return <Sheet open={false} onClose={onClose} />;
+  const base = initial(stop);
+  const dirty = Object.keys(base).some((k) => base[k] !== draft[k]);
+  const put = (p) => setDraft((d) => ({ ...d, ...p }));
+  const save = () => {
+    const patch = Object.fromEntries(Object.keys(base).filter((k) => base[k] !== draft[k]).map((k) => [k, draft[k]]));
+    if ('title' in patch && !patch.title.trim()) delete patch.title; else if (patch.title) patch.title = patch.title.trim();
+    actions.updateSave(stop.id, patch);
+    toast.success('已保存');
+    onClose();
+  };
+  const close = () => { if (!dirty || window.confirm('还没保存，要放弃这次修改吗？')) onClose(); };
+  const ft = fixedTime({ planTime: draft.planTime });
   const mine = stop.platform === '我的安排';
   const far = farFrom(set, stop);
   const warn = warningsOf(stop, far);
   const post = linkOf(stop.url);
   const map = mapLinks(stop);
   return (
-    <Sheet open onClose={onClose} title={`${categoryOf(stop.category).emoji} 这一站`}>
+    <Sheet open onClose={close} title={`${categoryOf(stop.category).emoji} 这一站`}
+      footer={<button onClick={save} disabled={!dirty} className="w-full rounded-2xl bg-primary text-primary-foreground py-3 text-sm font-extrabold disabled:bg-muted disabled:text-muted-foreground">{dirty ? '保存' : '没有改动'}</button>}>
       <div className="space-y-3 pb-2">
         {mine ? (
-          <input defaultValue={stop.title} onBlur={(e) => e.target.value.trim() && e.target.value !== stop.title && actions.updateSave(stop.id, { title: e.target.value.trim() })}
-            className={`${inputCls} font-bold`} aria-label="名称" />
+          <input value={draft.title} onChange={(e) => put({ title: e.target.value })} className={`${inputCls} font-bold`} aria-label="名称" />
         ) : <p className="text-lg font-extrabold leading-snug">{stop.title}</p>}
 
         {warn.length > 0 && (
@@ -244,26 +258,26 @@ function StopSheet({ stop, onClose, onMoveDay, onOpenInfo, onMove, order, set, k
         <Sec title="⏰ 时间">
           <div className="flex items-center gap-2">
             <input type="time" value={ft?.time || ''} aria-label="固定时间" className={`${inputCls} w-36 tabular-nums`}
-              onChange={(e) => actions.updateSave(stop.id, { planTime: encodeFixed(e.target.value, ft?.door) })} />
-            {ft ? <button onClick={() => actions.updateSave(stop.id, { planTime: '' })} className="text-xs font-semibold text-muted-foreground">不固定</button>
+              onChange={(e) => put({ planTime: encodeFixed(e.target.value, ft?.door) })} />
+            {ft ? <button onClick={() => put({ planTime: '' })} className="text-xs font-semibold text-muted-foreground">不固定</button>
               : <span className="text-[11px] text-muted-foreground">门票、预约才设；不设就自动 {stop.time}</span>}
           </div>
           {ft && (
-            <button onClick={() => actions.updateSave(stop.id, { planTime: encodeFixed(ft.time, !ft.door) })} className="flex items-center gap-2 text-xs">
+            <button onClick={() => put({ planTime: encodeFixed(ft.time, !ft.door) })} className="flex items-center gap-2 text-xs">
               <span className={`w-4 h-4 rounded border-2 flex items-center justify-center ${ft.door ? 'bg-primary border-primary text-primary-foreground' : 'border-muted-foreground/40'}`}>{ft.door && <Check className="w-3 h-3" />}</span>
               时间已经包含来回交通（从酒店出门到回来）
             </button>
           )}
           <div className="flex flex-wrap gap-1.5 items-center">
             <span className="text-[11px] text-muted-foreground mr-0.5">待</span>
-            {[...new Set([...STAYS, ...(STAYS.includes(stop.stay) ? [] : [stop.stay])])].sort((a, b) => a - b).map((m) => <Chip key={m} active={stop.stay === m} onClick={() => actions.updateSave(stop.id, { planStay: m })} className="py-1 text-[11px]">{fmtMin(m)}</Chip>)}
+            {[...new Set([...STAYS, ...(STAYS.includes(draft.planStay) ? [] : [draft.planStay])])].sort((a, b) => a - b).map((m) => <Chip key={m} active={draft.planStay === m} onClick={() => put({ planStay: m })} className="py-1 text-[11px]">{fmtMin(m)}</Chip>)}
             <input value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="自己填"
-              onBlur={() => Number(custom) > 0 && actions.updateSave(stop.id, { planStay: Math.min(900, Math.round(Number(custom))) })}
+              onBlur={() => Number(custom) > 0 && put({ planStay: Math.min(900, Math.round(Number(custom))) })}
               className="w-16 rounded-full border border-border bg-card px-2.5 py-1 text-[11px]" aria-label="分钟" />
           </div>
           <div className="flex gap-1.5 items-center">
             {[['', '不是正餐'], ['breakfast', MEAL_LABEL.breakfast], ['lunch', MEAL_LABEL.lunch], ['dinner', MEAL_LABEL.dinner]].map(([v, label]) => (
-              <Chip key={v} active={(stop.meal || '') === v} onClick={() => actions.updateSave(stop.id, { planMeal: v })} className="py-1 text-[11px]">{label}</Chip>
+              <Chip key={v} active={draft.planMeal === v} onClick={() => put({ planMeal: v })} className="py-1 text-[11px]">{label}</Chip>
             ))}
           </div>
           {order && !ft && (
