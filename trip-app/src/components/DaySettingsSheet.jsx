@@ -16,13 +16,14 @@ export default function DaySettingsSheet({ open, onClose, trip, day, settings, k
   const init = () => ({
     start: settings.start, startManual: settings.startSource === 'manual',
     end: settings.endSource === 'manual' ? settings.end : null, endMode: settings.endSource === 'manual' ? 'other' : settings.endSource === 'none' ? 'none' : 'auto',
-    startTime: settings.startTime, endTime: settings.endTime, lunch: settings.lunch, dinner: settings.dinner,
+    startTime: settings.startTime, endTime: settings.endTime, breakfast: settings.breakfast, lunch: settings.lunch, dinner: settings.dinner,
   });
   const [d, setD] = useState(init);
   const [picking, setPicking] = useState(null); // 'start' | 'end'
   useEffect(() => { if (open) setD(init()); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open || !d) return <Sheet open={false} onClose={onClose} />;
   const set = (p) => setD((x) => ({ ...x, ...p }));
+  const [b1, b2] = split(d.breakfast);
   const [l1, l2] = split(d.lunch);
   const [d1, d2] = split(d.dinner);
   const pt = (p) => ({ name: p.name, address: p.address || '', lat: p.lat, lng: p.lng });
@@ -34,14 +35,17 @@ export default function DaySettingsSheet({ open, onClose, trip, day, settings, k
       endPlace: d.endMode === 'none' ? { none: true } : d.endMode === 'other' ? d.end : null,
       lunch: d.lunch, dinner: d.dinner,
     };
+    // 早餐 has no column of its own: it rides along in the day's legs list.
+    if (d.breakfast !== settings.breakfast) patch.legs = [...(settings.legs || []).filter((l) => l?.kind !== 'breakfast'), { kind: 'breakfast', window: d.breakfast }];
     // Times that the bookings moved aren't saved back unless edited.
     if (d.startTime !== settings.startTime) patch.startTime = d.startTime;
     if (d.endTime !== settings.endTime) patch.endTime = d.endTime;
     actions.updatePlanDay(trip.id, day, patch);
     onClose();
   };
+  const row = 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2';
   const placeBtn = 'w-full rounded-xl border border-border bg-card px-3 py-2.5 flex items-center gap-2 text-left text-sm';
-  const time = (v, on, label) => <input type="time" value={v || ''} onChange={(e) => on(e.target.value)} aria-label={label} className={`${inputCls} tabular-nums`} />;
+  const time = (v, on, label) => <input type="time" value={v || ''} onChange={(e) => on(e.target.value)} aria-label={label} className={`${inputCls} tabular-nums min-w-0 w-full !px-2.5`} />;
 
   return (
     <>
@@ -77,7 +81,7 @@ export default function DaySettingsSheet({ open, onClose, trip, day, settings, k
               </button>
             )}
           </Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 [&>*]:min-w-0">
             <Field label="几点出门">{time(d.startTime, (v) => set({ startTime: v }), '几点出门')}</Field>
             <Field label="几点前结束">{time(d.endTime, (v) => set({ endTime: v }), '几点前结束')}</Field>
           </div>
@@ -86,11 +90,15 @@ export default function DaySettingsSheet({ open, onClose, trip, day, settings, k
               ✈️ 按订单：{settings.bookings.startTime && `落地后 ${settings.bookings.startTime} 开始`}{settings.bookings.startTime && settings.bookings.endTime && '，'}{settings.bookings.endTime && `${settings.bookings.endTime} 前要往机场`}
             </p>
           )}
+          <p className="text-[11px] text-muted-foreground -mb-2">用餐时间只给 AI 排顺序参考：标成早餐 / 午餐 / 晚餐的地点会排在那段时间，不会自动多出一顿饭。</p>
+          <Field label="🥐 早餐时间">
+            <div className={row}>{time(b1, (v) => set({ breakfast: `${v}-${b2}` }), '早餐开始')}<span>–</span>{time(b2, (v) => set({ breakfast: `${b1}-${v}` }), '早餐结束')}</div>
+          </Field>
           <Field label="🍱 午餐时间">
-            <div className="flex items-center gap-2">{time(l1, (v) => set({ lunch: `${v}-${l2}` }), '午餐开始')}<span>–</span>{time(l2, (v) => set({ lunch: `${l1}-${v}` }), '午餐结束')}</div>
+            <div className={row}>{time(l1, (v) => set({ lunch: `${v}-${l2}` }), '午餐开始')}<span>–</span>{time(l2, (v) => set({ lunch: `${l1}-${v}` }), '午餐结束')}</div>
           </Field>
           <Field label="🍽 晚餐时间">
-            <div className="flex items-center gap-2">{time(d1, (v) => set({ dinner: `${v}-${d2}` }), '晚餐开始')}<span>–</span>{time(d2, (v) => set({ dinner: `${d1}-${v}` }), '晚餐结束')}</div>
+            <div className={row}>{time(d1, (v) => set({ dinner: `${v}-${d2}` }), '晚餐开始')}<span>–</span>{time(d2, (v) => set({ dinner: `${d1}-${v}` }), '晚餐结束')}</div>
           </Field>
         </div>
       </Sheet>

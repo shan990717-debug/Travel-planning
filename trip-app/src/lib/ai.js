@@ -150,6 +150,7 @@ export async function planDayAI({ day, settings, stops }) {
     end: pt(settings.end),
     startTime: settings.startTime,
     endTime: settings.endTime,
+    breakfast: settings.breakfast,
     lunch: settings.lunch,
     dinner: settings.dinner,
     stops: stops.map((s) => ({

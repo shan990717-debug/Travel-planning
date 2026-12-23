@@ -35,6 +35,7 @@ export function daySettings(state, trip, day) {
   const days = state.planDays.filter((d) => d.tripId === trip.id);
   const own = days.find((d) => d.day === day);
   const s = { ...PLAN_DAY_DEFAULTS, ...(own || {}), day, tripId: trip.id };
+  s.breakfast = (s.legs || []).find((l) => l?.kind === 'breakfast')?.window || '08:00-09:30';
   const bk = bookingsForDay(state, trip, day);
 
   let start = s.startPlace;
@@ -157,7 +158,7 @@ export const legModes = (set) => Object.fromEntries((set.legs || []).filter((l) 
 export function timelineOf(state, trip, day) {
   const { set, zones } = zonesOf(state, trip, day);
   const stops = zones.flatMap((z) => [...z.stops, ...(z.fixed ? [z.fixed] : [])]);
-  const tl = buildTimeline({ start: set.start, end: set.end, startTime: set.startTime, lunch: set.lunch, dinner: set.dinner, stops, lookup: lookupLeg, modes: legModes(set) });
+  const tl = buildTimeline({ start: set.start, end: set.end, startTime: set.startTime, breakfast: set.breakfast, lunch: set.lunch, dinner: set.dinner, stops, lookup: lookupLeg, modes: legModes(set) });
   // A fixed plan the user chose to end the day late (倒数 22:00) isn't "too late".
   const lastFixed = [...tl.stops].reverse().find((x) => x.kind === 'event');
   const late = tl.stops.length > 0 && !!set.endTime && tl.endMin > toMin(set.endTime) && !(lastFixed && lastFixed.time >= set.endTime);
@@ -186,5 +187,5 @@ export function routeLinks(a, b, mode) {
   };
 }
 
-export const MEAL_LABEL = { lunch: '🍱 午餐', dinner: '🍽 晚餐' };
+export const MEAL_LABEL = { breakfast: '🥐 早餐', lunch: '🍱 午餐', dinner: '🍽 晚餐' };
 export const fmtMin = (n) => (n >= 60 ? `${Math.floor(n / 60)} 小时${n % 60 ? ` ${n % 60} 分` : ''}` : `${n} 分`);

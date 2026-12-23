@@ -102,3 +102,18 @@
 /* 地图: area names on the circles */
 .leaflet-tooltip.tripaa-area-label { font-weight: 800; font-size: 11px; padding: 1px 6px; border-radius: 8px; border: none; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
 .leaflet-tooltip.tripaa-area-label::before { display: none; }
+
+/*
+ * iPhone Safari: never let the page be wider than the screen (it then wobbles
+ * left/right under the finger), and no rubber-band sideways.
+ */
+html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; }
+#root { overflow-x: clip; }
+
+/* iPhone Safari draws time / date boxes with a fixed width of their own, so they
+   spill out of narrow columns and overlap. Let them shrink like other inputs. */
+input[type="time"], input[type="date"] {
+  -webkit-appearance: none; appearance: none;
+  min-width: 0; max-width: 100%; display: block;
+}
+input[type="time"]::-webkit-date-and-time-value, input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 1.25em; }
