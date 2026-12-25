@@ -4,6 +4,7 @@ import { seedState } from './seed';
 import { supabase, sharedMode } from './supabase';
 import { detectWishType, addSaveAsWish } from './wishes';
 import { hasCoords, km } from './geo';
+import { timeHint } from './parse';
 
 /*
  * One in-memory store drives the UI. Two backends:
@@ -462,12 +463,17 @@ export const actions = {
       let order = { [id]: last + 1 };
       const located = others.filter(hasCoords);
       if (route && day && hasCoords(save) && located.length) {
-        // Cheapest insertion: before the first, after the last, or between two neighbours.
-        let best = { at: others.length, cost: km(located[located.length - 1], save) };
+        // Cheapest insertion: before the first, after the last, or between two neighbours —
+        // but a daytime place never goes after the 🌙 evening ones at the end of the day.
+        let tail = others.length;
+        if (timeHint(save) !== 'night') while (tail > 0 && timeHint(others[tail - 1]) === 'night') tail -= 1;
+        const lastDay = [...located].reverse().find((x) => others.indexOf(x) < tail);
+        let best = lastDay ? { at: others.indexOf(lastDay) + 1, cost: km(lastDay, save) } : { at: tail, cost: Infinity };
         const first = km(save, located[0]);
         if (first < best.cost) best = { at: others.indexOf(located[0]), cost: first };
         for (let i = 0; i + 1 < located.length; i += 1) {
           const a = located[i]; const b = located[i + 1];
+          if (others.indexOf(b) > tail) continue;
           const cost = km(a, save) + km(save, b) - km(a, b);
           if (cost < best.cost) best = { at: others.indexOf(b), cost };
         }
